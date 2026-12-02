@@ -218,7 +218,7 @@ export function OpsDispatchPage() {
                                     <tr className="clk" key={o.id} onClick={() => navigate(`/ops/dispatch/${o.id}`, { state: { back: location.pathname + location.search } })}>
                                         <td className="m">{shortId(o.id)}</td>
                                         <td>{pill(opsOrderSt(t)[o.status])}</td>
-                                        <td>{o.dispatchMode ? dispatchMode(t)[o.dispatchMode] : X}</td>
+                                        <td>{o.status !== 'ASSEMBLING' && o.dispatchMode ? dispatchMode(t)[o.dispatchMode] : X}</td>
                                         <td className="n">{o.lineCount}</td>
                                         <td className="n">{o.totalQuantity}</td>
                                         <td className="n">{o.customerCount}</td>

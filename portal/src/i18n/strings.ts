@@ -86,7 +86,7 @@ export interface Strings {
         /** 订单页整页编辑（2026-11-27）：零件、订单信息、收货地址一起编辑一起保存 */
         orderEdit: {
             edit: string; save: string; cancel: string; newTitle: string
-            importFiles: string; importFolder: string; downloadTemplate: string; templateFileName: string; dropHint: string; emptyParts: string; emptyPartsSub: string
+            importFiles: string; importFolder: string; downloadTemplate: string; templateMaking: string; templateFileName: string; dropHint: string; emptyParts: string; emptyPartsSub: string
             filesCount: (n: number) => string; addFile: string; removeFile: string; colSurface: string
             qtyInvalid: string
             cancelTitle: string; cancelBody: string; cancelCta: string
@@ -94,7 +94,7 @@ export interface Strings {
             leaveTitle: string; leaveBody: string; leaveCta: string
             tooLarge: (names: string[]) => string; unreadable: (names: string[]) => string
             listTitle: (name: string) => string; listSheet: string; listHeaderRow: string; listNotFound: string
-            listNone: string; listUse: string; listAsFile: string; listRows: (n: number) => string
+            listNone: string; listUse: string; listAsFile: string; listRows: (n: number) => string; listEmpty: string
             uploading: (done: number, total: number) => string
             uploadFailed: (n: number) => string
             shipToEdit: string; shipToChange: string; shipToPick: string
@@ -551,7 +551,7 @@ export const STRINGS: Record<Lang, Strings> = {
         orderEdit: {
             edit: '编辑', save: '保存', cancel: '取消', newTitle: '新建订单',
             importFiles: '导入文件', importFolder: '导入文件夹',
-            downloadTemplate: '下载 Excel 模板', templateFileName: '零件导入模板.xlsx',
+            downloadTemplate: '下载 Excel 模板', templateMaking: '正在生成…', templateFileName: '零件导入模板.xlsx',
             dropHint: '也可以把文件、文件夹、压缩包或 Excel / CSV 清单拖到这里',
             emptyParts: '还没有零件', emptyPartsSub: '导入文件，或者手动添加一行',
             filesCount: (n) => `${n} 个文件`, addFile: '加文件', removeFile: '删除', colSurface: '表面处理',
@@ -563,6 +563,7 @@ export const STRINGS: Record<Lang, Strings> = {
             listTitle: (name) => `清单「${name}」`, listSheet: '工作表', listHeaderRow: '表头在第几行',
             listNotFound: '没认出表头，请自己选择各列', listNone: '（不读）',
             listUse: '按清单添加', listAsFile: '当作普通文件', listRows: (n) => `读到 ${n} 行`,
+            listEmpty: '清单里没有零件，填好后再导入',
             uploading: (done, total) => `正在上传图纸 ${done} / ${total}`,
             uploadFailed: (n) => `零件已保存，但有 ${n} 个文件没传上去，已标红。可以再点保存重传，或者删掉。`,
             shipToEdit: '修改', shipToChange: '更换', shipToPick: '选择地址',
@@ -1181,7 +1182,7 @@ export const STRINGS: Record<Lang, Strings> = {
         orderEdit: {
             edit: 'Edit', save: 'Save', cancel: 'Cancel', newTitle: 'New order',
             importFiles: 'Import files', importFolder: 'Import folder',
-            downloadTemplate: 'Download Excel template', templateFileName: 'parts-import-template.xlsx',
+            downloadTemplate: 'Download Excel template', templateMaking: 'Preparing…', templateFileName: 'parts-import-template.xlsx',
             dropHint: 'You can also drop files, folders, zip archives or an Excel / CSV parts list here',
             emptyParts: 'No parts yet', emptyPartsSub: 'Import files or add a row by hand',
             filesCount: (n) => `${n} file${n === 1 ? '' : 's'}`, addFile: 'Add files', removeFile: 'Remove',
@@ -1195,6 +1196,7 @@ export const STRINGS: Record<Lang, Strings> = {
             listTitle: (name) => `Parts list "${name}"`, listSheet: 'Sheet', listHeaderRow: 'Header row',
             listNotFound: 'No header found. Pick the columns yourself.', listNone: '(skip)',
             listUse: 'Add from list', listAsFile: 'Use as a plain file', listRows: (n) => `${n} row${n === 1 ? '' : 's'} read`,
+            listEmpty: 'The list has no parts. Fill it in, then import it again.',
             uploading: (done, total) => `Uploading drawings ${done} / ${total}`,
             uploadFailed: (n) => `Parts were saved, but ${n} file${n === 1 ? '' : 's'} failed to upload (in red). Save again to retry, or remove them.`,
             shipToEdit: 'Edit', shipToChange: 'Change', shipToPick: 'Choose address',

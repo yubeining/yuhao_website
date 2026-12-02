@@ -113,8 +113,16 @@ export function OrderPartsTable({ rows, editing, onRowsChange, showMissing, show
     }
 
     /** 空白清单模板，表头跟界面语言走（2026-12-02）；填好后用「导入文件」传回来。 */
+    // 读写表格的库按需加载，第一次要等几秒：期间按钮显示「正在生成…」并锁住，免得用户以为没点上、重复下载
+    const [makingTemplate, setMakingTemplate] = useState(false)
     const downloadTemplate = async () => {
-        const bytes = await templateWorkbook(lang)
+        setMakingTemplate(true)
+        let bytes: ArrayBuffer
+        try {
+            bytes = await templateWorkbook(lang)
+        } finally {
+            setMakingTemplate(false)
+        }
         const url = URL.createObjectURL(new Blob([bytes], {
             type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         }))
@@ -322,9 +330,9 @@ export function OrderPartsTable({ rows, editing, onRowsChange, showMissing, show
                             onClick={() => filePicker.current?.click()}>{e.importFiles}</button>
                         {' '}<button className="btn" type="button" disabled={!canEdit}
                             onClick={() => folderPicker.current?.click()}>{e.importFolder}</button>
-                    </>} right={
-                        <button className="linkbtn" type="button" onClick={() => void downloadTemplate()}>{e.downloadTemplate}</button>
-                    } />
+                        {' '}<button className="btn" type="button" disabled={makingTemplate}
+                            onClick={() => void downloadTemplate()}>{makingTemplate ? e.templateMaking : e.downloadTemplate}</button>
+                    </>} />
                 )}
             </Card>
             {list && <ListColumns list={list} onChange={setList} onUse={applyList} />}
@@ -364,7 +372,7 @@ function ListColumns({ list, onChange, onUse }: {
         <Modal title={e.listTitle(list.file.name)} width={440} onClose={() => onChange(null)}
             footer={<>
                 <button className="btn" type="button" onClick={() => onUse(false)}>{e.listAsFile}</button>
-                <button className="btn pri" type="button" onClick={() => onUse(true)}>{e.listUse}</button>
+                <button className="btn pri" type="button" disabled={count === 0} onClick={() => onUse(true)}>{e.listUse}</button>
             </>}>
             {!list.found && <div className="fnote" style={{ marginBottom: 10 }}>{e.listNotFound}</div>}
             <FieldRow>
@@ -396,7 +404,7 @@ function ListColumns({ list, onChange, onUse }: {
                 {columnSelect('material', t.customer.orderDetail.colMaterial)}
                 {columnSelect('surface', e.colSurface)}
             </FieldRow>
-            <div className="fnote">{e.listRows(count)}</div>
+            <div className="fnote">{count === 0 ? e.listEmpty : e.listRows(count)}</div>
         </Modal>
     )
 }
