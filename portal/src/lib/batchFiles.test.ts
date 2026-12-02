@@ -1,8 +1,8 @@
 import JSZip from 'jszip'
 import * as XLSX from 'xlsx'
 import { describe, expect, it } from 'vitest'
-import { collectFiles, filesFromDrop, readSheets } from './batchFiles'
-import { findHeader, MAX_FILE_BYTES, rowsFromSheet } from './batchImport'
+import { collectFiles, filesFromDrop, readSheets, templateWorkbook } from './batchFiles'
+import { findHeader, MAX_FILE_BYTES, rowsFromSheet, templateHeaders } from './batchImport'
 
 // 下面的中文是客户清单表头和文件名的样本数据，不是界面文案
 // i18n-exempt-start
@@ -151,5 +151,15 @@ describe('filesFromDrop', () => {
     it('falls back to dataTransfer.files when the browser gives no entries', async () => {
         const dt = { items: [], files: [new File([PDF], 'a.pdf')] } as unknown as DataTransfer
         expect((await filesFromDrop(dt)).map((f) => f.name)).toEqual(['a.pdf'])
+    })
+})
+
+describe('templateWorkbook', () => {
+    it('is an xlsx with just the header row, which readSheets reads back', async () => {
+        for (const lang of ['zh', 'en'] as const) {
+            const bytes = await templateWorkbook(lang)
+            const [sheet] = await readSheets(new File([bytes], 'template.xlsx'))
+            expect(sheet.rows).toEqual([templateHeaders(lang)])
+        }
     })
 })

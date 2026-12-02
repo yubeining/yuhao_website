@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attachToRows, buildDraftRows, findHeader, nameFromFileName, pickSheet, rowsFromSheet, MAX_FILE_BYTES } from './batchImport'
+import { attachToRows, buildDraftRows, findHeader, nameFromFileName, pickSheet, rowsFromSheet, templateHeaders, MAX_FILE_BYTES } from './batchImport'
 
 const file = (name: string, size = 10) => ({ name, size })
 
@@ -29,6 +29,28 @@ describe('findHeader', () => {
     it('also maps the material and surface treatment headers', () => {
         expect(findHeader([['图号', '名称', '数量', '材料', '表面处理']])?.columns)
             .toEqual({ code: 0, name: 1, qty: 2, material: 3, surface: 4 })
+    })
+
+    // 2026-12-02 需求方：模板表头跟界面语言走，导入也要认英文表头
+    it('maps the English headers, ignoring case and spacing', () => {
+        expect(findHeader([['No.', 'Drawing No.', 'Part Name', 'Qty', 'Material', 'Surface Treatment']])?.columns)
+            .toEqual({ code: 1, name: 2, qty: 3, material: 4, surface: 5 })
+        expect(findHeader([['drawing no.', 'QTY']])?.columns).toEqual({ code: 0, qty: 1 })
+    })
+})
+
+describe('templateHeaders', () => {
+    it('gives the Chinese and English template header rows', () => {
+        expect(templateHeaders('zh')).toEqual(['序号', '图号', '名称', '数量', '材料', '表面处理'])
+        expect(templateHeaders('en')).toEqual(['No.', 'Drawing No.', 'Part Name', 'Qty', 'Material', 'Surface Treatment'])
+    })
+
+    it('is read back by findHeader with every field mapped', () => {
+        for (const lang of ['zh', 'en'] as const) {
+            expect(findHeader([templateHeaders(lang)])).toEqual({
+                row: 0, columns: { code: 1, name: 2, qty: 3, material: 4, surface: 5 },
+            })
+        }
     })
 })
 

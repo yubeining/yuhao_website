@@ -821,6 +821,17 @@ tr.trow td{background:var(--panel-2);font-weight:600;border-bottom:1px solid var
   max-width:min(560px,calc(100vw - 32px));padding:8px 14px;border-radius:var(--r2);
   background:var(--panel);border:1px solid var(--ok-line);color:var(--ok);font-size:13px;box-shadow:var(--sh-2);}
 
+/* 做完一步、提醒还有下一步的一行（派单页：分配后还没派出）。不自动消失，点 × 关 */
+.nextstep{display:flex;align-items:center;gap:16px;margin-bottom:14px;padding:7px 8px 7px 14px;
+  background:var(--acc-wash);border:1px solid var(--acc-line);border-radius:var(--r2);font-size:13px;color:var(--ink);}
+.nextstep .msg{flex:1;min-width:0;}
+.nextstep a{color:var(--acc-ink);text-decoration:none;font-size:12.5px;white-space:nowrap;}
+.nextstep a:hover{text-decoration:underline;}
+.nextstep a .id{font-family:var(--mono);}
+.nextstep .x{border:0;background:none;color:var(--muted);cursor:pointer;font:inherit;font-size:15px;line-height:1;padding:4px 6px;}
+.nextstep .x:hover{color:var(--ink);}
+@media (max-width:640px){.nextstep{flex-wrap:wrap;gap:6px 14px;}.nextstep .msg{flex-basis:100%;}}
+
 /* Banner 里的「说明 + 动作」一行 */
 .bnr-row{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;}
 

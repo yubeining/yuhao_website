@@ -10,7 +10,7 @@
 import { useAutoClear } from '../../components/useAutoClear'
 import { useCallback, useEffect, useState } from 'react'
 import { useBusy } from '../../components/useBusy'
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Input } from '../../components/form'
 import {
     Banner, Card, CardBody, CardFoot, CardHead, Empty, Hello, Page, Pending, pill, TableWrap, Toast,
@@ -51,6 +51,9 @@ export function OpsDispatchPage() {
     const [err, setErr] = useState<string | null>(null)
     const [ok, setOk] = useState<string | null>(null)
     useAutoClear(ok, () => setOk(null))
+    // 刚分配进去、还没派给供应商的生产订单（2026-12-02：业务方以为分配就是派出了）。
+    // 不自动消失：里面有「去派出」链接，要留给人点；离开这一页就没了。
+    const [justAllocated, setJustAllocated] = useState<string[] | null>(null)
     const { busy, run: runBusy } = useBusy((e) => setErr(errorText(t, e)))
 
     const load = useCallback(async (poolPageNo: number, ordersPageNo: number) => {
@@ -102,7 +105,7 @@ export function OpsDispatchPage() {
         if (sum !== picking.quantity) return setErr(t.ops.dispatchPage.errSplitMismatch(picking.quantity, sum))
         void run(async () => {
             await allocateLine(picking.customerOrderPartId, parts)
-            setOk(t.ops.dispatchPage.allocated(picking.code, parts.length))
+            setJustAllocated(parts.map((p) => p.opsOrderId))
             setPicking(null)
             await load(poolPage, ordersPage)
         })
@@ -113,6 +116,18 @@ export function OpsDispatchPage() {
             <Hello title={t.ops.dispatchPage.title} right={<button className="btn pri" type="button" disabled={busy} onClick={() => void create()}>{t.ops.dispatchPage.newOpsOrder}</button>} />
             {err && pool !== null && orders !== null && <Banner tone="wa" style={{ marginBottom: 14 }}>{err}</Banner>}
             {ok && <Toast>{ok}</Toast>}
+            {justAllocated && (
+                <div className="nextstep">
+                    <span className="msg">{t.ops.dispatchPage.allocatedNotDispatched(justAllocated.length)}</span>
+                    {justAllocated.map((id) => (
+                        <Link key={id} to={`/ops/dispatch/${id}`} state={{ back: location.pathname + location.search }}>
+                            <span className="id">{shortId(id)}</span> {t.ops.dispatchPage.goDispatch}
+                        </Link>
+                    ))}
+                    <button className="x" type="button" aria-label={t.ops.dispatchPage.closeHint}
+                        onClick={() => setJustAllocated(null)}>×</button>
+                </div>
+            )}
 
             <Card style={{ marginBottom: 16 }}>
                 <CardHead title={t.ops.dispatchPage.poolTitle} rid={pool ? t.ops.dispatchPage.poolCount(poolTotal) : undefined} />

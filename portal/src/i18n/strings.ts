@@ -86,7 +86,7 @@ export interface Strings {
         /** 订单页整页编辑（2026-11-27）：零件、订单信息、收货地址一起编辑一起保存 */
         orderEdit: {
             edit: string; save: string; cancel: string; newTitle: string
-            importFiles: string; importFolder: string; dropHint: string; emptyParts: string; emptyPartsSub: string
+            importFiles: string; importFolder: string; downloadTemplate: string; templateFileName: string; dropHint: string; emptyParts: string; emptyPartsSub: string
             filesCount: (n: number) => string; addFile: string; removeFile: string; colSurface: string
             qtyInvalid: string
             cancelTitle: string; cancelBody: string; cancelCta: string
@@ -364,7 +364,7 @@ export interface Strings {
             colCustomers: string; colSupplierDue: string; colAcceptedBy: string; colBuilt: string
             ordersEmpty: string
             errInteger: string; errSplitMismatch: (qty: number, sum: number) => string
-            allocated: (code: string, orders: number) => string
+            allocatedNotDispatched: (orders: number) => string; goDispatch: string; closeHint: string
         }
     }
         quoteWork: {
@@ -551,6 +551,7 @@ export const STRINGS: Record<Lang, Strings> = {
         orderEdit: {
             edit: '编辑', save: '保存', cancel: '取消', newTitle: '新建订单',
             importFiles: '导入文件', importFolder: '导入文件夹',
+            downloadTemplate: '下载 Excel 模板', templateFileName: '零件导入模板.xlsx',
             dropHint: '也可以把文件、文件夹、压缩包或 Excel / CSV 清单拖到这里',
             emptyParts: '还没有零件', emptyPartsSub: '导入文件，或者手动添加一行',
             filesCount: (n) => `${n} 个文件`, addFile: '加文件', removeFile: '删除', colSurface: '表面处理',
@@ -866,7 +867,8 @@ export const STRINGS: Record<Lang, Strings> = {
                 ordersEmpty: '还没有生产订单',
                 errInteger: '请在生产订单里填整数件数',
                 errSplitMismatch: (qty, sum) => `各份加起来要等于 ${qty} 件，现在是 ${sum} 件`,
-                allocated: (code, orders) => `「${code}」已分配到 ${orders} 张生产订单`,
+                allocatedNotDispatched: (orders) => `已分进 ${orders} 张生产订单，还未派给供应商`,
+                goDispatch: '去派出', closeHint: '关闭',
             },
         },
         quoteWork: {
@@ -1179,6 +1181,7 @@ export const STRINGS: Record<Lang, Strings> = {
         orderEdit: {
             edit: 'Edit', save: 'Save', cancel: 'Cancel', newTitle: 'New order',
             importFiles: 'Import files', importFolder: 'Import folder',
+            downloadTemplate: 'Download Excel template', templateFileName: 'parts-import-template.xlsx',
             dropHint: 'You can also drop files, folders, zip archives or an Excel / CSV parts list here',
             emptyParts: 'No parts yet', emptyPartsSub: 'Import files or add a row by hand',
             filesCount: (n) => `${n} file${n === 1 ? '' : 's'}`, addFile: 'Add files', removeFile: 'Remove',
@@ -1498,7 +1501,8 @@ export const STRINGS: Record<Lang, Strings> = {
                 ordersEmpty: 'No production orders yet',
                 errInteger: 'Enter a whole number of pieces for each production order',
                 errSplitMismatch: (qty, sum) => `The shares must add up to ${qty} pcs; currently ${sum}`,
-                allocated: (code, orders) => `${code} allocated to ${orders} production order${orders === 1 ? '' : 's'}`,
+                allocatedNotDispatched: (orders) => `Added to ${orders} production order${orders === 1 ? '' : 's'}, not yet sent to a supplier`,
+                goDispatch: 'Dispatch', closeHint: 'Close',
             },
         },
         quoteWork: {

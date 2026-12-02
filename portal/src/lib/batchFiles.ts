@@ -6,7 +6,8 @@
  */
 
 import JSZip from 'jszip'
-import { MAX_FILE_BYTES } from './batchImport'
+import type { Lang } from '../i18n/lang'
+import { MAX_FILE_BYTES, templateHeaders } from './batchImport'
 
 export interface Collected {
     files: File[]
@@ -120,4 +121,12 @@ export async function readSheets(file: File): Promise<Sheet[]> {
         name,
         rows: XLSX.utils.sheet_to_json<string[]>(book.Sheets[name], { header: 1, raw: false, defval: '' }),
     }))
+}
+
+/** 下载用的空白模板：一张表，只有表头一行（2026-12-02：表头跟界面语言走）。 */
+export async function templateWorkbook(lang: Lang): Promise<ArrayBuffer> {
+    const XLSX = await import('xlsx')
+    const book = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([templateHeaders(lang)]), 'Parts')
+    return XLSX.write(book, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer
 }

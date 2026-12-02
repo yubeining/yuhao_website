@@ -13,7 +13,7 @@ import { Field, FieldRow, Stepper } from '../../components/form'
 import { Modal } from '../../components/Modal'
 import { Banner, Card, CardBody, CardFoot, CardHead, pill, TableWrap } from '../../components/ui'
 import { useI18n } from '../../i18n/I18nProvider'
-import { collectFiles, filesFromDrop, isSpreadsheet, readSheets, type Sheet } from '../../lib/batchFiles'
+import { collectFiles, filesFromDrop, isSpreadsheet, readSheets, templateWorkbook, type Sheet } from '../../lib/batchFiles'
 import { findHeader, pickSheet, rowsFromSheet, type SheetColumns } from '../../lib/batchImport'
 import { X } from '../../lib/format'
 import {
@@ -66,7 +66,7 @@ export function OrderPartsTable({ rows, editing, onRowsChange, showMissing, show
     onPreview: (lineId: string, file: SavedFile) => void
     busy: boolean
 }) {
-    const { t } = useI18n()
+    const { t, lang } = useI18n()
     const e = t.customer.orderEdit
     const d = t.customer.orderDetail
     const filePicker = useRef<HTMLInputElement>(null)
@@ -110,6 +110,19 @@ export function OrderPartsTable({ rows, editing, onRowsChange, showMissing, show
         if (tooLarge.length) next.push(e.tooLarge(tooLarge))
         if (unreadable.length) next.push(e.unreadable(unreadable))
         setNotes(next)
+    }
+
+    /** 空白清单模板，表头跟界面语言走（2026-12-02）；填好后用「导入文件」传回来。 */
+    const downloadTemplate = async () => {
+        const bytes = await templateWorkbook(lang)
+        const url = URL.createObjectURL(new Blob([bytes], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }))
+        const a = document.createElement('a')
+        a.href = url
+        a.download = e.templateFileName
+        a.click()
+        URL.revokeObjectURL(url)
     }
 
     /** 一次导入：解压、挑出第一个读得出来的清单（让客户确认列），其余文件按图号归行。 */
@@ -309,7 +322,9 @@ export function OrderPartsTable({ rows, editing, onRowsChange, showMissing, show
                             onClick={() => filePicker.current?.click()}>{e.importFiles}</button>
                         {' '}<button className="btn" type="button" disabled={!canEdit}
                             onClick={() => folderPicker.current?.click()}>{e.importFolder}</button>
-                    </>} />
+                    </>} right={
+                        <button className="linkbtn" type="button" onClick={() => void downloadTemplate()}>{e.downloadTemplate}</button>
+                    } />
                 )}
             </Card>
             {list && <ListColumns list={list} onChange={setList} onUse={applyList} />}

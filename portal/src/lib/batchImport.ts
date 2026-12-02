@@ -7,12 +7,16 @@
  * 规则来源（2026-11-26 逐条拍板）：
  *   - 同一批里同图号的文件合成一行；认不出图号的文件一个一行
  *   - 清单表头先只认「序号 / 图号 / 名称 / 数量」四个词，客户可以改列
+ *   - 2026-12-02 加认英文表头（和下载模板同一组词），不分大小写
  *   - 2026-11-27 加读「材料」「表面处理」两列（需求方原话：清单导入要读这两列）
  *   - 清单里两行同图号：各算一行，这个图号的文件每行都挂一份
  *   - 图号不唯一，不和客户已有零件比对
  */
 
+import type { Lang } from '../i18n/lang'
 import { normalizePartNo, parseDrawingName, readablePartNo } from './drawing'
+
+const cell = (v: unknown) => (v == null ? '' : String(v).trim())
 
 /** 单个文件上限，和后端 spring.servlet.multipart.max-file-size 一致。压缩包本身不受限，只限解开后的每个文件。 */
 export const MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -52,20 +56,31 @@ export interface DraftRow<F extends { name: string; size: number }> {
  * 这是拿来匹配客户清单表头的数据，不是界面文案，所以不进 i18n 字典（2026-11-26：先只认这四个中文词；11-27 加材料、表面处理）。
  */
 // i18n-exempt-start
-const HEADER_WORDS: Record<string, keyof SheetColumns | null> = {
-    序号: null,
-    图号: 'code',
-    名称: 'name',
-    数量: 'qty',
-    材料: 'material',
-    表面处理: 'surface',
+const TEMPLATE_HEADERS: Record<Lang, string[]> = {
+    zh: ['序号', '图号', '名称', '数量', '材料', '表面处理'],
+    en: ['No.', 'Drawing No.', 'Part Name', 'Qty', 'Material', 'Surface Treatment'],
 }
 // i18n-exempt-end
 
+/** 模板表头的各列依次落到这些字段（序号不落字段）。 */
+const TEMPLATE_FIELDS: (keyof SheetColumns | null)[] = [null, 'code', 'name', 'qty', 'material', 'surface']
+
+/** 认表头时忽略空格和大小写：`Drawing No.` 和 `drawing no.` 是同一个词。 */
+const headerKey = (v: unknown) => cell(v).replace(/\s+/g, '').toLowerCase()
+
+/**
+ * 表头词 → 字段，中英文两套都认（2026-12-02：模板表头跟界面语言走，导入要认英文表头）。
+ * 就是下载模板的那两行表头，两边不会对不上。
+ */
+const HEADER_WORDS: Record<string, keyof SheetColumns | null> = Object.fromEntries(
+    Object.values(TEMPLATE_HEADERS).flatMap((words) => words.map((w, i) => [headerKey(w), TEMPLATE_FIELDS[i]])),
+)
+
+/** 下载模板的表头行，按界面语言。 */
+export const templateHeaders = (lang: Lang): string[] => [...TEMPLATE_HEADERS[lang]]
+
 /** 表头很少在第一行（前面常有公司抬头），只在前面这么多行里找。 */
 const HEADER_SCAN_ROWS = 30
-
-const cell = (v: unknown) => (v == null ? '' : String(v).trim())
 
 /** 找表头行：第一行命中至少两个表头词的就是。找不到返回 null，让客户自己对列。 */
 export function findHeader(sheet: unknown[][]): { row: number; columns: SheetColumns } | null {
@@ -73,7 +88,7 @@ export function findHeader(sheet: unknown[][]): { row: number; columns: SheetCol
         const columns: SheetColumns = {}
         let hits = 0
         ;(sheet[r] ?? []).forEach((v, c) => {
-            const word = cell(v).replace(/\s+/g, '')
+            const word = headerKey(v)
             if (!(word in HEADER_WORDS)) return
             hits++
             const field = HEADER_WORDS[word]
