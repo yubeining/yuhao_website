@@ -303,6 +303,7 @@ export interface Strings {
             remade: string; remake: string
             sumMismatch: (qty: number, sum: number) => string
             confirmQc: (pass: number, rework: number, scrap: number) => string
+            receive: string; confirmReceive: (batch: string) => string
         }
         parties: {
             title: string; suppliers: string; supplierCount: (n: number) => string
@@ -365,6 +366,9 @@ export interface Strings {
             ordersEmpty: string
             errInteger: string; errSplitMismatch: (qty: number, sum: number) => string
             allocatedNotDispatched: (orders: number) => string; goDispatch: string; closeHint: string
+            selected: (n: number) => string; batchAllocate: string; clearSelection: string
+            wholeOrder: string; batchTitle: (n: number) => string; wholeOrderTitle: (order: string) => string
+            batchNote: string; newOpsOrderOption: string; errPickTarget: string; selectRow: string
         }
     }
         quoteWork: {
@@ -482,6 +486,11 @@ export interface Strings {
         customerCompleted: (when: string) => string
         supplierShipTitle: string; supplierShipSubmit: string; batches: string
         batch: (carrier: string, trackingNo: string, when: string) => string
+        method: string; methodCourier: string; methodSelf: string
+        driverName: string; driverPhone: string; expectedArrival: string
+        needSelf: string; needArrival: string
+        selfBatch: (name: string, phone: string, when: string) => string
+        expectedOn: (date: string) => string; receivedOn: (when: string) => string; inTransit: string
     }
     /** 后端返回的 i18n code → 文案。后端只返 code（CLAUDE.md §6），翻译全在这里。 */
     errors: Record<string, string>
@@ -797,6 +806,7 @@ export const STRINGS: Record<Lang, Strings> = {
                 remade: '已补料', remake: '原厂重做',
                 sumMismatch: (qty, sum) => `三个数之和要等于 ${qty} 件（现在是 ${sum}）`,
                 confirmQc: (pass, rework, scrap) => `判定：合格 ${pass} / 返工 ${rework} / 报废 ${scrap}。返工件和报废件会从这一行拆出去。`,
+                receive: '已收到', confirmReceive: (batch) => `确认这一批已经收到？\n${batch}。\n收到之后才能质检，点了不能撤回。`,
             },
             parties: {
                 title: '供应商', suppliers: '供应商', supplierCount: (n) => `${n} 家`,
@@ -870,6 +880,11 @@ export const STRINGS: Record<Lang, Strings> = {
                 errSplitMismatch: (qty, sum) => `各份加起来要等于 ${qty} 件，现在是 ${sum} 件`,
                 allocatedNotDispatched: (orders) => `已分进 ${orders} 张生产订单，还未派给供应商`,
                 goDispatch: '去派出', closeHint: '关闭',
+                selected: (n) => `已选 ${n} 行`, batchAllocate: '批量分配', clearSelection: '清除',
+                wholeOrder: '整单分配', batchTitle: (n) => `把 ${n} 行放进同一张生产订单`,
+                wholeOrderTitle: (order) => `整单分配：${order}`,
+                batchNote: '每行按全部件数放进去。要拆数量的行，请单独点「分配」。',
+                newOpsOrderOption: '新建一张', errPickTarget: '请选一张生产订单', selectRow: '选择这一行',
             },
         },
         quoteWork: {
@@ -1007,6 +1022,11 @@ export const STRINGS: Record<Lang, Strings> = {
         customerCompleted: (when) => `已于 ${when} 确认收货，订单已完成。`,
         supplierShipTitle: '发给平台', supplierShipSubmit: '发出', batches: '发货批次',
         batch: (carrier, trackingNo, when) => `${carrier} ${trackingNo} · ${when}`,
+        method: '发货方式', methodCourier: '快递物流', methodSelf: '自送',
+        driverName: '送货人', driverPhone: '电话', expectedArrival: '预计送达',
+        needSelf: '送货人和电话都要填', needArrival: '请选预计送达日期',
+        selfBatch: (name, phone, when) => `自送 ${name} ${phone} · ${when}`,
+        expectedOn: (date) => `预计 ${date}`, receivedOn: (when) => `已收到 ${when}`, inTransit: '运输中',
     },
         errors: {
             'auth.bad_credentials': '账号或密码错误',
@@ -1102,6 +1122,16 @@ export const STRINGS: Record<Lang, Strings> = {
             'production.line_not_shipped': '这一行还没到平台，不能质检',
             'production.qc_quantity_mismatch': '合格 / 返工 / 报废三个数之和要等于这一行的件数',
             'production.line_not_scrapped': '这一行不是待补料的报废件',
+            'production.ship_method_invalid': '请选发货方式',
+            'production.ship_courier_fields': '承运商和运单号都要填',
+            'production.ship_self_fields': '送货人和电话都要填',
+            'production.arrival_in_past': '预计送达日期不能早于今天',
+            'production.not_received': '这一批还没确认收到，先点「已收到」再质检',
+            'production.already_received': '这一批已经确认收到了',
+            'production.shipment_not_found': '这一批发货记录不存在',
+            'dispatch.duplicate_line': '同一行不能选两次',
+            'dispatch.nothing_to_allocate': '这张订单的零件都已经分配过了',
+            'dispatch.batch_too_large': '一次最多分配 100 行，请分几次勾选',
             'dispatch.contract_signed': '合同已签字，锁定了，不能退也不能改',
             'dispatch.supplier_order_not_pending': '这张单现在不是待签字状态',
             'common.conflict': '数据刚被别人改过，请刷新后重试',
@@ -1433,6 +1463,7 @@ export const STRINGS: Record<Lang, Strings> = {
                 remade: 'Remade', remake: 'Remake in-house',
                 sumMismatch: (qty, sum) => `The three numbers must add up to ${qty} (currently ${sum})`,
                 confirmQc: (pass, rework, scrap) => `Result: passed ${pass} / rework ${rework} / scrap ${scrap}. Rework and scrap pieces are split off this line.`,
+                receive: 'Received', confirmReceive: (batch) => `Confirm this shipment has arrived?\n${batch}.\nQC is only possible after this, and it cannot be undone.`,
             },
             parties: {
                 title: 'Suppliers', suppliers: 'Suppliers', supplierCount: (n) => `${n}`,
@@ -1505,6 +1536,11 @@ export const STRINGS: Record<Lang, Strings> = {
                 errSplitMismatch: (qty, sum) => `The shares must add up to ${qty} pcs; currently ${sum}`,
                 allocatedNotDispatched: (orders) => `Added to ${orders} production order${orders === 1 ? '' : 's'}, not yet sent to a supplier`,
                 goDispatch: 'Dispatch', closeHint: 'Close',
+                selected: (n) => `${n} line${n === 1 ? '' : 's'} selected`, batchAllocate: 'Allocate together', clearSelection: 'Clear',
+                wholeOrder: 'Allocate whole order', batchTitle: (n) => `Put ${n} line${n === 1 ? '' : 's'} into one production order`,
+                wholeOrderTitle: (order) => `Allocate whole order: ${order}`,
+                batchNote: 'Each line goes in with its full quantity. To split a line, use "Allocate" on that line.',
+                newOpsOrderOption: 'Create a new one', errPickTarget: 'Choose a production order', selectRow: 'Select this line',
             },
         },
         quoteWork: {
@@ -1644,6 +1680,11 @@ export const STRINGS: Record<Lang, Strings> = {
         customerCompleted: (when) => `Receipt confirmed on ${when}. The order is complete.`,
         supplierShipTitle: 'Ship to us', supplierShipSubmit: 'Ship', batches: 'Shipments',
         batch: (carrier, trackingNo, when) => `${carrier} ${trackingNo} · ${when}`,
+        method: 'Shipping method', methodCourier: 'Courier / freight', methodSelf: 'Own delivery',
+        driverName: 'Driver', driverPhone: 'Phone', expectedArrival: 'Expected arrival',
+        needSelf: 'Driver and phone are both required', needArrival: 'Choose the expected arrival date',
+        selfBatch: (name, phone, when) => `Own delivery ${name} ${phone} · ${when}`,
+        expectedOn: (date) => `ETA ${date}`, receivedOn: (when) => `Received ${when}`, inTransit: 'In transit',
     },
         errors: {
             'auth.bad_credentials': 'Incorrect email or password',
@@ -1715,6 +1756,16 @@ export const STRINGS: Record<Lang, Strings> = {
             'dispatch.line_allocated': 'This line is already allocated',
             'dispatch.line_not_allocated': 'This line is not allocated',
             'dispatch.order_not_confirmed': 'The customer has not confirmed the quote yet',
+            'dispatch.duplicate_line': 'The same line cannot be selected twice',
+            'dispatch.nothing_to_allocate': 'Every line of this order is already allocated',
+            'dispatch.batch_too_large': 'At most 100 lines at a time. Select fewer lines.',
+            'production.ship_method_invalid': 'Choose a shipping method',
+            'production.ship_courier_fields': 'Carrier and tracking number are both required',
+            'production.ship_self_fields': 'Driver and phone are both required',
+            'production.arrival_in_past': 'The expected arrival date cannot be in the past',
+            'production.not_received': 'This shipment has not been marked as received. Click "Received" before QC.',
+            'production.already_received': 'This shipment is already marked as received',
+            'production.shipment_not_found': 'Shipment not found',
             'dispatch.ops_order_not_found': 'Production order not found',
             'dispatch.ops_order_not_assembling': 'This production order has been dispatched. Recall it first',
             'dispatch.ops_order_empty': 'This production order has no parts',

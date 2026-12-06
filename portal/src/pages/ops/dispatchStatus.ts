@@ -3,8 +3,9 @@
  */
 
 import type { PillSpec } from '../../components/ui'
-import type { CancelReason, DispatchMode, LineStatus, OpsOrderStatus, SupplierOrderStatus } from '../../services'
+import type { CancelReason, DispatchMode, LineStatus, OpsOrderStatus, SupplierOrderStatus, SupplierShipmentView } from '../../services'
 import type { Strings } from '../../i18n/strings'
+import { fmtDateTime } from '../../lib/format'
 
 export const opsOrderSt = (t: Strings): Record<OpsOrderStatus, PillSpec> => ({
     ASSEMBLING: ['ne', t.dispatch.opsOrder.ASSEMBLING],
@@ -49,6 +50,29 @@ export const lineSt = (t: Strings): Record<LineStatus, PillSpec> => ({
     SCRAPPED: ['ba', t.dispatch.line.SCRAPPED],
     CANCELLED: ['ne', t.dispatch.line.CANCELLED],
 })
+
+/** 一批发货是谁、怎么发的（2026-12-06）：快递物流写承运商 + 单号，自送写送货人 + 电话；后面跟预计送达（旧批次没有就不写）。 */
+export const shipmentHead = (t: Strings, b: SupplierShipmentView): string => {
+    const when = fmtDateTime(new Date(b.shippedAt))
+    const head = b.method === 'SELF'
+        ? t.shipping.selfBatch(b.driverName ?? '', b.driverPhone ?? '', when)
+        : t.shipping.batch(b.carrier ?? '', b.trackingNo ?? '', when)
+    return b.expectedArrivalDate ? `${head} · ${t.shipping.expectedOn(b.expectedArrivalDate)}` : head
+}
+
+/** 一批发货的一行说明：{@link shipmentHead} 再跟「已收到 时间」/「运输中」。运营端和供应商端看的是同一句。 */
+export const shipmentText = (t: Strings, b: SupplierShipmentView): string => {
+    const got = b.receivedAt ? t.shipping.receivedOn(fmtDateTime(new Date(b.receivedAt))) : t.shipping.inTransit
+    return `${shipmentHead(t, b)} · ${got}`
+}
+
+/** 还没被运营点「已收到」的批次里发出的零件行：这些行状态虽是待质检，实际还在路上。 */
+export const inTransitLineIds = (shipments: SupplierShipmentView[]): Set<string> =>
+    new Set(shipments.filter((b) => !b.receivedAt).flatMap((b) => b.lineIds))
+
+/** 行状态药丸；在路上的待质检行显示「运输中」。 */
+export const linePill = (t: Strings, status: LineStatus, inTransit: boolean): PillSpec =>
+    status === 'QC_PENDING' && inTransit ? ['in', t.shipping.inTransit] : lineSt(t)[status]
 
 export const cancelReason = (t: Strings): Record<CancelReason, string> => ({
     WITHDRAWN: t.dispatch.cancelReason.WITHDRAWN,

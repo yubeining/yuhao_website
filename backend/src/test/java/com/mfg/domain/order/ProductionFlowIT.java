@@ -68,8 +68,9 @@ class ProductionFlowIT {
     private static final byte[] PDF =
             "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".getBytes(StandardCharsets.US_ASCII);
     private static final LocalDate RATE_DAY = LocalDate.of(2026, 9, 16);
-    /** 供应商发给平台时必填承运商 + 运单号（2026-11-24 拍板）。 */
-    private static final Object SHIP = new ShipBody("SF Express", "SF0000000001");
+    /** 快递物流必填承运商 + 运单号（2026-11-24 拍板）；每次发货都必填预计送达日期（2026-12-06）。 */
+    private static final LocalDate TOMORROW = LocalDate.now(java.time.ZoneOffset.UTC).plusDays(1);
+    private static final Object SHIP = courier("SF Express", "SF0000000001");
 
     @LocalServerPort
     private int port;
@@ -132,6 +133,10 @@ class ProductionFlowIT {
         assertThat(lineOf(shipped, line).path("status").asText()).isEqualTo("QC_PENDING");
         assertThat(customerOrder(s).path("status").asText()).isEqualTo("CONFIRMED");
 
+        // 运营点「已收到」之前不能质检（2026-12-06）
+        assertConflict(rawPost(opsLine(s, line) + "/qc", new QcBody(5, 0, 0), ops), "production.not_received");
+        receiveAll(s);
+
         JsonNode qc = post(opsLine(s, line) + "/qc", new QcBody(5, 0, 0), ops);
         assertThat(qc.path("status").asText()).isEqualTo("FULFILLED");
         assertThat(opsLineOf(qc, line).path("status").asText()).isEqualTo("QC_PASSED");
@@ -184,6 +189,7 @@ class ProductionFlowIT {
         }
         assertThat(post("/supplier/orders/" + s.supplierOrderId() + "/ship", SHIP, s.supplier().token())
                 .path("status").asText()).isEqualTo("SHIPPED");
+        receiveAll(s);
         ok(rawPost(opsLine(s, rework.path("id").asText()) + "/qc", new QcBody(2, 0, 0), ops));
         JsonNode done = post(opsLine(s, remakeLine.path("id").asText()) + "/qc", new QcBody(1, 0, 0), ops);
         assertThat(done.path("status").asText()).isEqualTo("FULFILLED");
@@ -231,6 +237,7 @@ class ProductionFlowIT {
 
         ok(rawPost(supplierLine(s, line) + "/produced", null, s.supplier().token()));
         ok(rawPost("/supplier/orders/" + s.supplierOrderId() + "/ship", SHIP, s.supplier().token()));
+        receiveAll(s);
         assertThat(rawPost(opsLine(s, line) + "/qc", new QcBody(1, 0, 0), ops).getStatusCode().value()).isEqualTo(400);
         assertConflict(rawPost(opsLine(s, line) + "/remake", null, ops), "production.line_not_scrapped");
         ok(rawPost(opsLine(s, line) + "/qc", new QcBody(2, 0, 0), ops));
@@ -288,6 +295,7 @@ class ProductionFlowIT {
                     .isEqualTo(1);
             ok(rawPost(supplierLine(s, line) + "/produced", null, s.supplier().token()));
             ok(rawPost("/supplier/orders/" + s.supplierOrderId() + "/ship", SHIP, s.supplier().token()));
+            receiveAll(s);
             assertThat(inParallel(() -> rawPost(opsLine(s, line) + "/qc", new QcBody(1, 1, 0), ops))).isEqualTo(1);
             assertConserved(s, 2);
         }
@@ -304,30 +312,83 @@ class ProductionFlowIT {
         ok(rawPost(supplierLine(s, line) + "/produced", null, s.supplier().token()));
         String ship = "/supplier/orders/" + s.supplierOrderId() + "/ship";
         assertThat(rawPost(ship, null, s.supplier().token()).getStatusCode().value()).isEqualTo(400);
-        assertThat(rawPost(ship, new ShipBody(" ", "SF1"), s.supplier().token()).getStatusCode().value())
-                .isEqualTo(400);
-        assertThat(rawPost(ship, new ShipBody("SF", ""), s.supplier().token()).getStatusCode().value())
-                .isEqualTo(400);
+        assertBadRequest(rawPost(ship, courier(" ", "SF1"), s.supplier().token()), "production.ship_courier_fields");
+        assertBadRequest(rawPost(ship, courier("SF", ""), s.supplier().token()), "production.ship_courier_fields");
+        assertThat(rawPost(ship, new SupplierShipBody("COURIER", "SF", "SF1", null, null, null),
+                s.supplier().token()).getStatusCode().value()).isEqualTo(400);
 
-        JsonNode first = post(ship, new ShipBody("SF Express", "SF001"), s.supplier().token());
+        JsonNode first = post(ship, courier("SF Express", "SF001"), s.supplier().token());
         assertThat(first.path("shipments")).hasSize(1);
+        assertThat(first.path("shipments").get(0).path("method").asText()).isEqualTo("COURIER");
         assertThat(first.path("shipments").get(0).path("carrier").asText()).isEqualTo("SF Express");
         assertThat(first.path("shipments").get(0).path("trackingNo").asText()).isEqualTo("SF001");
+        assertThat(first.path("shipments").get(0).path("expectedArrivalDate").asText())
+                .isEqualTo(TOMORROW.toString());
         assertThat(first.path("shipments").get(0).path("lineIds").get(0).asText()).isEqualTo(line);
 
+        receiveAll(s);
         JsonNode qc = post(opsLine(s, line) + "/qc", new QcBody(2, 2, 0), ops);
         String rework = childrenOf(qc, line).get(0).path("id").asText();
         ok(rawPost(supplierLine(s, rework) + "/start", null, s.supplier().token()));
         ok(rawPost(supplierLine(s, rework) + "/produced", null, s.supplier().token()));
-        JsonNode second = post(ship, new ShipBody("JD Logistics", "JD002"), s.supplier().token());
+        JsonNode second = post(ship, courier("JD Logistics", "JD002"), s.supplier().token());
         assertThat(second.path("shipments")).hasSize(2);
         assertThat(second.path("shipments").get(1).path("trackingNo").asText()).isEqualTo("JD002");
         assertThat(second.path("shipments").get(1).path("lineIds").get(0).asText()).isEqualTo(rework);
 
+        receiveAll(s);
         JsonNode opsView = post(opsLine(s, rework) + "/qc", new QcBody(2, 0, 0), ops);
         assertThat(opsView.path("shipments")).hasSize(2);
         assertThat(opsView.path("shipments").get(0).path("trackingNo").asText()).isEqualTo("SF001");
         assertConserved(s, 4);
+    }
+
+    /**
+     * 自送（2026-12-06）：送货人 + 电话必填，不要承运商 / 运单号；预计送达不能早于今天。
+     * 运营按批次点「已收到」，只能点一次；供应商看得到收货时间，看不到是谁点的。
+     */
+    @Test
+    void selfDeliveryNeedsDriverAndOpsReceivesEachBatchOnce() throws Exception {
+        Signed s = signed("ship-self", 3);
+        String line = lineId(s);
+        ok(rawPost(supplierLine(s, line) + "/start", null, s.supplier().token()));
+        ok(rawPost(supplierLine(s, line) + "/produced", null, s.supplier().token()));
+        String ship = "/supplier/orders/" + s.supplierOrderId() + "/ship";
+
+        assertBadRequest(rawPost(ship, self("Zhang San", " "), s.supplier().token()), "production.ship_self_fields");
+        assertBadRequest(rawPost(ship, self("", "13800000000"), s.supplier().token()), "production.ship_self_fields");
+        assertBadRequest(rawPost(ship, new SupplierShipBody("SELF", null, null, "Zhang San", "13800000000",
+                LocalDate.now(java.time.ZoneOffset.UTC).minusDays(5)), s.supplier().token()),
+                "production.arrival_in_past");
+        assertThat(rawPost(ship, new SupplierShipBody("PIGEON", null, null, "Zhang San", "13800000000", TOMORROW),
+                s.supplier().token()).getStatusCode().value()).isEqualTo(400);
+
+        JsonNode shipped = post(ship, self(" Zhang San ", " 13800000000 "), s.supplier().token());
+        JsonNode batch = shipped.path("shipments").get(0);
+        assertThat(batch.path("method").asText()).isEqualTo("SELF");
+        assertThat(batch.path("driverName").asText()).isEqualTo("Zhang San");
+        assertThat(batch.path("driverPhone").asText()).isEqualTo("13800000000");
+        assertThat(batch.path("carrier").isNull() || batch.path("carrier").isMissingNode()).isTrue();
+        assertThat(batch.path("receivedAt").isNull() || batch.path("receivedAt").isMissingNode()).isTrue();
+        String receive = "/ops/supplier-orders/" + s.supplierOrderId() + "/shipments/"
+                + batch.path("id").asText() + "/receive";
+
+        assertThat(rawPost(receive, null, s.supplier().token()).getStatusCode().value()).isEqualTo(403);
+        assertThat(rawPost("/ops/supplier-orders/" + s.supplierOrderId() + "/shipments/" + UUID.randomUUID()
+                + "/receive", null, ops).getStatusCode().value()).isEqualTo(404);
+        JsonNode received = post(receive, null, ops);
+        assertThat(received.path("shipments").get(0).path("receivedAt").asText()).isNotEmpty();
+        assertConflict(rawPost(receive, null, ops), "production.already_received");
+
+        ResponseEntity<String> supplierView = exchange("/supplier/orders/" + s.supplierOrderId(), HttpMethod.GET,
+                null, s.supplier().token());
+        ok(supplierView);
+        assertThat(json.readTree(supplierView.getBody()).path("data").path("shipments").get(0)
+                .path("receivedAt").asText()).isNotEmpty();
+        assertThat(supplierView.getBody()).doesNotContain("receivedBy");
+
+        ok(rawPost(opsLine(s, line) + "/qc", new QcBody(3, 0, 0), ops));
+        assertConserved(s, 3);
     }
 
     /** 运营整单发给客户（承运商 + 运单号必填，只有待发货的单能发）→ 客户确认收货 → 已完成。 */
@@ -524,6 +585,18 @@ class ProductionFlowIT {
     private record ShipBody(String carrier, String trackingNo) {
     }
 
+    private record SupplierShipBody(String method, String carrier, String trackingNo, String driverName,
+                                    String driverPhone, LocalDate expectedArrivalDate) {
+    }
+
+    private static SupplierShipBody courier(String carrier, String trackingNo) {
+        return new SupplierShipBody("COURIER", carrier, trackingNo, null, null, TOMORROW);
+    }
+
+    private static SupplierShipBody self(String driverName, String driverPhone) {
+        return new SupplierShipBody("SELF", null, null, driverName, driverPhone, TOMORROW);
+    }
+
     private record DocumentUploadBody(String filename, String contentType) {
     }
 
@@ -608,6 +681,17 @@ class ProductionFlowIT {
             }
         }
         ok(rawPost("/supplier/orders/" + s.supplierOrderId() + "/ship", SHIP, s.supplier().token()));
+        receiveAll(s);
+    }
+
+    /** 运营把还没收的批次全部点「已收到」。 */
+    private void receiveAll(Signed s) throws Exception {
+        for (JsonNode b : get("/supplier/orders/" + s.supplierOrderId(), s.supplier().token()).path("shipments")) {
+            if (b.path("receivedAt").isNull() || b.path("receivedAt").isMissingNode()) {
+                ok(rawPost("/ops/supplier-orders/" + s.supplierOrderId() + "/shipments/" + b.path("id").asText()
+                        + "/receive", null, ops));
+            }
+        }
     }
 
     // ---------- 取数 ----------
@@ -677,6 +761,11 @@ class ProductionFlowIT {
 
     private void assertConflict(ResponseEntity<String> res, String code) throws Exception {
         assertThat(res.getStatusCode().value()).as(res.getBody()).isEqualTo(409);
+        assertThat(json.readTree(res.getBody()).path("message").asText()).isEqualTo(code);
+    }
+
+    private void assertBadRequest(ResponseEntity<String> res, String code) throws Exception {
+        assertThat(res.getStatusCode().value()).as(res.getBody()).isEqualTo(400);
         assertThat(json.readTree(res.getBody()).path("message").asText()).isEqualTo(code);
     }
 

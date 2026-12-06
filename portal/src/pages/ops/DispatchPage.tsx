@@ -8,7 +8,7 @@
  */
 
 import { useAutoClear } from '../../components/useAutoClear'
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { useBusy } from '../../components/useBusy'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Input } from '../../components/form'
@@ -19,11 +19,14 @@ import { errorText } from '../../i18n/errorText'
 import { useI18n } from '../../i18n/I18nProvider'
 import { fmtDate, fmtDateTime, X } from '../../lib/format'
 import {
-    allocateLine, createOpsDispatchOrder, dispatchPool, listOpsDispatchOrders,
+    allocateBatch, allocateLine, allocateOrder, createOpsDispatchOrder, dispatchPool, listOpsDispatchOrders,
     type OpsOrderSummary, type PoolLine,
 } from '../../services'
 import { dispatchMode, opsOrderSt, shortId } from './dispatchStatus'
 import { Pagination } from '../../components/Pagination'
+
+/** 批量分配时「新建一张」的选项值，不会和生产订单 id（UUID）撞上 */
+const NEW_ONE = 'new'
 
 export function OpsDispatchPage() {
     const { t } = useI18n()
@@ -48,6 +51,11 @@ export function OpsDispatchPage() {
     const [assembling, setAssembling] = useState<OpsOrderSummary[]>([])
     const [picking, setPicking] = useState<PoolLine | null>(null)
     const [split, setSplit] = useState<Record<string, string>>({})
+    // 批量分配（2026-12-06）：勾选的行只在当前这一页有效，翻页就清掉；整单分配不受分页限制
+    const [selected, setSelected] = useState<Set<string>>(new Set())
+    const [batch, setBatch] = useState<{ lineIds: string[] } | { customerOrderId: string; title: string } | null>(null)
+    /** 批量放进哪一张：生产订单 id，或 NEW_ONE = 新建一张；空 = 还没选 */
+    const [target, setTarget] = useState('')
     const [err, setErr] = useState<string | null>(null)
     const [ok, setOk] = useState<string | null>(null)
     useAutoClear(ok, () => setOk(null))
@@ -89,8 +97,39 @@ export function OpsDispatchPage() {
 
     const startPick = (l: PoolLine) => {
         setPicking(l)
+        setBatch(null)
         setSplit({})
         setOk(null)
+    }
+
+    useEffect(() => { setSelected(new Set()) }, [poolPage])
+
+    const toggle = (id: string) => setSelected((prev) => {
+        const next = new Set(prev)
+        if (next.has(id)) next.delete(id); else next.add(id)
+        return next
+    })
+
+    const startBatch = (b: NonNullable<typeof batch>) => {
+        setBatch(b)
+        setPicking(null)
+        setTarget('')
+        setOk(null)
+    }
+
+    const confirmBatch = () => {
+        if (!batch) return
+        if (!target) return setErr(t.ops.dispatchPage.errPickTarget)
+        const into = target === NEW_ONE ? undefined : target
+        void run(async () => {
+            const res = 'lineIds' in batch
+                ? await allocateBatch(batch.lineIds, into)
+                : await allocateOrder(batch.customerOrderId, into)
+            setJustAllocated([res.opsOrderId])
+            setBatch(null)
+            setSelected(new Set())
+            await load(poolPage, ordersPage)
+        })
     }
 
     const parts = Object.entries(split)
@@ -130,7 +169,17 @@ export function OpsDispatchPage() {
             )}
 
             <Card style={{ marginBottom: 16 }}>
-                <CardHead title={t.ops.dispatchPage.poolTitle} rid={pool ? t.ops.dispatchPage.poolCount(poolTotal) : undefined} />
+                {/* 勾选后的操作放在卡片头右侧：不另起一行，免得表格整体下移、下一次勾选点空 */}
+                <CardHead title={t.ops.dispatchPage.poolTitle} rid={pool ? t.ops.dispatchPage.poolCount(poolTotal) : undefined}
+                    right={pool && selected.size > 0 ? (
+                        <span className="selbar">
+                            <span>{t.ops.dispatchPage.selected(selected.size)}</span>
+                            <button className="btn pri sm" type="button"
+                                onClick={() => startBatch({ lineIds: pool.filter((l) => selected.has(l.customerOrderPartId)).map((l) => l.customerOrderPartId) })}>
+                                {t.ops.dispatchPage.batchAllocate}</button>
+                            <button className="btn sm" type="button" onClick={() => setSelected(new Set())}>{t.ops.dispatchPage.clearSelection}</button>
+                        </span>
+                    ) : undefined} />
                 {pool === null ? (
                     <CardBody><Pending err={err} onRetry={() => void load(poolPage, ordersPage)} /></CardBody>
                 ) : pool.length ? (
@@ -138,14 +187,30 @@ export function OpsDispatchPage() {
                         <TableWrap>
                             <thead>
                                 <tr>
-                                    <th>{t.ops.dispatchPage.colCustomerOrder}</th><th>{t.customer.orderDetail.colCode}</th><th>{t.common.table.name}</th><th>{t.ops.dispatchPage.colMaterialSurface}</th>
+                                    <th style={{ width: 32 }} /><th>{t.customer.orderDetail.colCode}</th><th>{t.common.table.name}</th><th>{t.ops.dispatchPage.colMaterialSurface}</th>
                                     <th className="n">{t.customer.quotes.colQty}</th><th className="n">{t.ops.dispatchPage.colSubmitted}</th><th />
                                 </tr>
                             </thead>
                             <tbody>
-                                {pool.map((l) => (
-                                    <tr key={l.customerOrderPartId}>
-                                        <td className="t1">{l.customerName ?? X}<div className="t2">{l.orderTitle || t.common.untitledOrder}</div></td>
+                                {pool.map((l, i) => (
+                                    <Fragment key={l.customerOrderPartId}>
+                                    {/* 待派池按客户订单提交时间排，同一张单的行挨在一起：每张单前面一行标题 + 整单分配 */}
+                                    {(i === 0 || pool[i - 1].customerOrderId !== l.customerOrderId) && (
+                                        <tr className="grp">
+                                            <td colSpan={6}>
+                                                <span className="t1">{l.customerName ?? X}</span>
+                                                <span className="t2"> · {l.orderTitle || t.common.untitledOrder}</span>
+                                            </td>
+                                            <td style={{ textAlign: 'right' }}>
+                                                <button className="btn sm" type="button"
+                                                    onClick={() => startBatch({ customerOrderId: l.customerOrderId, title: l.orderTitle || t.common.untitledOrder })}>
+                                                    {t.ops.dispatchPage.wholeOrder}</button>
+                                            </td>
+                                        </tr>
+                                    )}
+                                    <tr>
+                                        <td><input type="checkbox" aria-label={t.ops.dispatchPage.selectRow}
+                                            checked={selected.has(l.customerOrderPartId)} onChange={() => toggle(l.customerOrderPartId)} /></td>
                                         <td className="m">{l.code}</td>
                                         <td>{l.partName}</td>
                                         <td>{l.material || X}<div className="t2">{l.surfaceTreatment || X}</div></td>
@@ -155,6 +220,7 @@ export function OpsDispatchPage() {
                                             <button className="btn sm" type="button" onClick={() => startPick(l)}>{t.ops.dispatchPage.allocate}</button>
                                         </td>
                                     </tr>
+                                    </Fragment>
                                 ))}
                             </tbody>
                         </TableWrap>
@@ -196,6 +262,35 @@ export function OpsDispatchPage() {
                     <CardFoot
                         left={<button className="btn" type="button" onClick={() => setPicking(null)}>{t.ops.dispatchPage.cancel}</button>}
                         right={<button className="btn pri" type="button" disabled={busy || !assembling.length} onClick={allocate}>{t.ops.dispatchPage.confirmAllocate}</button>}
+                    />
+                </Card>
+            )}
+
+            {batch && (
+                <Card style={{ marginBottom: 16 }}>
+                    <CardHead title={'lineIds' in batch ? t.ops.dispatchPage.batchTitle(batch.lineIds.length) : t.ops.dispatchPage.wholeOrderTitle(batch.title)} />
+                    <CardBody>
+                        <TableWrap>
+                            <thead><tr><th style={{ width: 32 }} /><th>{t.ops.dispatchPage.colOpsOrder}</th><th className="n">{t.ops.dispatchPage.colExistingLines}</th></tr></thead>
+                            <tbody>
+                                {assembling.map((o) => (
+                                    <tr key={o.id} onClick={() => setTarget(o.id)} style={{ cursor: 'pointer' }}>
+                                        <td><input type="radio" name="batch-target" checked={target === o.id} onChange={() => setTarget(o.id)} /></td>
+                                        <td className="m">{shortId(o.id)}</td>
+                                        <td className="n">{o.lineCount}</td>
+                                    </tr>
+                                ))}
+                                <tr onClick={() => setTarget(NEW_ONE)} style={{ cursor: 'pointer' }}>
+                                    <td><input type="radio" name="batch-target" checked={target === NEW_ONE} onChange={() => setTarget(NEW_ONE)} /></td>
+                                    <td colSpan={2}>{t.ops.dispatchPage.newOpsOrderOption}</td>
+                                </tr>
+                            </tbody>
+                        </TableWrap>
+                        <div className="t2" style={{ marginTop: 8 }}>{t.ops.dispatchPage.batchNote}</div>
+                    </CardBody>
+                    <CardFoot
+                        left={<button className="btn" type="button" onClick={() => setBatch(null)}>{t.ops.dispatchPage.cancel}</button>}
+                        right={<button className="btn pri" type="button" disabled={busy} onClick={confirmBatch}>{t.ops.dispatchPage.confirmAllocate}</button>}
                     />
                 </Card>
             )}

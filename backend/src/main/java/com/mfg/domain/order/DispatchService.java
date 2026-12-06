@@ -31,6 +31,9 @@ import java.util.stream.Collectors;
 @Service
 class DispatchService implements OrderDispatching {
 
+    /** 一次批量 / 整单分配最多多少行（2026-12-06）；controller 的 {@code @Size} 用同一个数。 */
+    static final int MAX_BATCH_LINES = 100;
+
     /** 还在手上的供应商订单（没取消的）：已接、待签、已签、生产中、已发、已完成。 */
     static final Set<SupplierOrder.Status> ACTIVE_SUPPLIER_ORDER = Set.of(SupplierOrder.Status.ACCEPTED,
             SupplierOrder.Status.CONTRACT_PENDING, SupplierOrder.Status.CONTRACTED,
@@ -189,6 +192,61 @@ class DispatchService implements OrderDispatching {
         return new DispatchViews.Allocation(line.getId(), created);
     }
 
+    /**
+     * 批量分配（2026-12-06）：几行各自<b>全部件数</b>放进同一张生产订单；要拆数量的行仍走 {@link #allocate}。
+     * {@code opsOrderId} 为空就在同一个事务里新建一张。任何一行不能分，整批都不分（事务回滚，新建的单也不留）。
+     */
+    @Transactional
+    public DispatchViews.BatchAllocation allocateWhole(List<UUID> customerOrderPartIds, UUID opsOrderId,
+                                                       UUID opsUserId) {
+        if (new HashSet<>(customerOrderPartIds).size() != customerOrderPartIds.size()) {
+            throw BusinessException.badRequest("dispatch.duplicate_line");
+        }
+        List<CustomerOrderPart> lines = customerLines.findAllById(customerOrderPartIds);
+        if (lines.size() != customerOrderPartIds.size()) {
+            throw BusinessException.notFound("order.line_not_found");
+        }
+        // 按 id 排序加锁，和别的批次交叉时不会互相等死
+        lines.stream().map(CustomerOrderPart::getCustomerOrderId).distinct().sorted().forEach(this::lockConfirmed);
+        for (CustomerOrderPart line : lines) {
+            if (opsParts.existsByUpstreamPartId(line.getId())) {
+                throw BusinessException.conflict("dispatch.line_allocated");
+            }
+        }
+        UUID target;
+        if (opsOrderId == null) {
+            target = opsOrders.saveAndFlush(new OpsOrder(opsUserId)).getId();
+        } else {
+            requireAssembling(lock(opsOrderId));
+            target = opsOrderId;
+        }
+        Map<UUID, CustomerOrderPart> byId = lines.stream()
+                .collect(Collectors.toMap(CustomerOrderPart::getId, l -> l));
+        for (UUID id : customerOrderPartIds) {
+            CustomerOrderPart line = byId.get(id);
+            opsParts.save(new OpsOrderPart(target, line.getPartDesignId(), UUID.randomUUID().toString(),
+                    line.getQuantity(), line.getId(), line.getCustomerOrderId(), line.getCustomerOrgId()));
+        }
+        return new DispatchViews.BatchAllocation(target, customerOrderPartIds);
+    }
+
+    /** 整单分配（2026-12-06）：这张客户订单里还没分的行，全部按 {@link #allocateWhole} 放进同一张生产订单。 */
+    @Transactional
+    public DispatchViews.BatchAllocation allocateOrder(UUID customerOrderId, UUID opsOrderId, UUID opsUserId) {
+        lockConfirmed(customerOrderId);
+        List<CustomerOrderPart> lines = customerLines.findByCustomerOrderIdInOrderByCreatedAtAsc(Set.of(customerOrderId));
+        Set<UUID> allocated = opsParts.findByUpstreamPartIdIn(lines.stream().map(CustomerOrderPart::getId).toList())
+                .stream().map(OpsOrderPart::getUpstreamPartId).collect(Collectors.toSet());
+        List<UUID> open = lines.stream().map(CustomerOrderPart::getId).filter(id -> !allocated.contains(id)).toList();
+        if (open.isEmpty()) {
+            throw BusinessException.conflict("dispatch.nothing_to_allocate");
+        }
+        if (open.size() > MAX_BATCH_LINES) {
+            throw BusinessException.badRequest("dispatch.batch_too_large");
+        }
+        return allocateWhole(open, opsOrderId, opsUserId);
+    }
+
     /** 撤回分配：这一行所有份一起撤，涉及的生产订单都得还在组装中。 */
     @Transactional
     public void unallocate(UUID customerOrderPartId) {
@@ -343,12 +401,16 @@ class DispatchService implements OrderDispatching {
     private CustomerOrderPart lockLine(UUID customerOrderPartId) {
         CustomerOrderPart line = customerLines.findById(customerOrderPartId)
                 .orElseThrow(() -> BusinessException.notFound("order.line_not_found"));
-        CustomerOrder order = customerOrders.lockSubmittedById(line.getCustomerOrderId())
+        lockConfirmed(line.getCustomerOrderId());
+        return line;
+    }
+
+    private void lockConfirmed(UUID customerOrderId) {
+        CustomerOrder order = customerOrders.lockSubmittedById(customerOrderId)
                 .orElseThrow(() -> BusinessException.notFound("order.line_not_found"));
         if (order.getStatus() != CustomerOrder.Status.CONFIRMED) {
             throw BusinessException.conflict("dispatch.order_not_confirmed");
         }
-        return line;
     }
 
     private void lockAllAssembling(Set<UUID> opsOrderIds) {

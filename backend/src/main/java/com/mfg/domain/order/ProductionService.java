@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -63,6 +64,14 @@ class ProductionService {
     record QcInput(int pass, int rework, int scrap) {
     }
 
+    /**
+     * 发给平台的一批（2026-12-06）：快递物流填 {@code carrier} + {@code trackingNo}，自送填 {@code driverName} +
+     * {@code driverPhone}；两种都要 {@code expectedArrivalDate}。哪种方式缺哪个字段由 controller 先判。
+     */
+    record ShipInput(SupplierShipment.Method method, String carrier, String trackingNo, String driverName,
+                     String driverPhone, LocalDate expectedArrivalDate) {
+    }
+
     // ---------- 供应商：开工 / 完工 / 发货 ----------
 
     @Transactional
@@ -95,11 +104,11 @@ class ProductionService {
      * <p>2026-09-20 拍板「整单全部完工才能发」—— 所以只要还有行在待开工 / 生产中就拒。
      * 返工和重做的行做完之后再点一次，发的就是那几行。
      *
-     * <p>2026-11-24：承运商 + 运单号必填（controller 校验非空），每发一次记一条 {@link SupplierShipment}。
+     * <p>每发一次记一条 {@link SupplierShipment}（2026-11-24）；方式和必填字段见 {@link ShipInput}（2026-12-06）。
      */
     @Transactional
     public DispatchViews.SupplierOrderView ship(UUID supplierOrgId, UUID userId, UUID supplierOrderId,
-                                                String carrier, String trackingNo) {
+                                                ShipInput input) {
         SupplierOrder so = lockSigned(supplierOrgId, supplierOrderId);
         List<SupplierOrderPart> parts = supplierParts.findBySupplierOrderIdOrderByCreatedAtAsc(so.getId());
         if (parts.stream().anyMatch(p -> UNFINISHED.contains(p.getFulfillmentStatus()))) {
@@ -111,8 +120,11 @@ class ProductionService {
             throw BusinessException.conflict("production.nothing_to_ship");
         }
         Instant now = Instant.now();
-        SupplierShipment shipment = shipments.saveAndFlush(new SupplierShipment(so.getId(), supplierOrgId,
-                carrier.trim(), trackingNo.trim(), userId, now));
+        SupplierShipment shipment = shipments.saveAndFlush(input.method() == SupplierShipment.Method.SELF
+                ? SupplierShipment.self(so.getId(), supplierOrgId, input.driverName().trim(),
+                        input.driverPhone().trim(), input.expectedArrivalDate(), userId, now)
+                : SupplierShipment.courier(so.getId(), supplierOrgId, input.carrier().trim(),
+                        input.trackingNo().trim(), input.expectedArrivalDate(), userId, now));
         ready.forEach(p -> p.ship(now, shipment.getId()));
         supplierParts.saveAllAndFlush(ready);
         return views.forSupplier(so, rollUp(so));
@@ -153,6 +165,13 @@ class ProductionService {
         if (line.getFulfillmentStatus() != SupplierOrderPart.FulfillmentStatus.QC_PENDING) {
             throw BusinessException.conflict("production.line_not_shipped");
         }
+        // 运营点了「已收到」才能质检（2026-12-06）
+        boolean received = line.getSupplierShipmentId() != null && shipments
+                .findByIdAndSupplierOrderId(line.getSupplierShipmentId(), so.getId())
+                .map(b -> b.getReceivedAt() != null).orElse(false);
+        if (!received) {
+            throw BusinessException.conflict("production.not_received");
+        }
         if (input.pass() < 0 || input.rework() < 0 || input.scrap() < 0
                 || input.pass() + input.rework() + input.scrap() != line.getQuantity()) {
             throw BusinessException.badRequest("production.qc_quantity_mismatch");
@@ -174,6 +193,17 @@ class ProductionService {
             line.supersede(created.get(0).getId(), now);
         }
         supplierParts.saveAndFlush(line);
+        return views.forOps(so, rollUp(so));
+    }
+
+    /** 运营点「已收到」（2026-12-06）：按批次记收货时间，每批只能点一次；收到之后这一批的行才能质检。 */
+    @Transactional
+    public DispatchViews.OpsProductionOrder receive(UUID supplierOrderId, UUID shipmentId, UUID opsUserId) {
+        SupplierOrder so = lockForOps(supplierOrderId);
+        SupplierShipment shipment = shipments.findByIdAndSupplierOrderId(shipmentId, so.getId())
+                .orElseThrow(() -> BusinessException.notFound("production.shipment_not_found"));
+        shipment.receive(opsUserId, Instant.now());
+        shipments.saveAndFlush(shipment);
         return views.forOps(so, rollUp(so));
     }
 

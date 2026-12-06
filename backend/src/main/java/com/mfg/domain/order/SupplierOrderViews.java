@@ -58,8 +58,9 @@ class SupplierOrderViews {
                 .collect(Collectors.groupingBy(SupplierOrderPart::getSupplierShipmentId,
                         Collectors.mapping(SupplierOrderPart::getId, Collectors.toList())));
         return batches.stream()
-                .map(b -> new DispatchViews.Shipment(b.getId(), b.getCarrier(), b.getTrackingNo(), b.getShippedAt(),
-                        linesByBatch.getOrDefault(b.getId(), List.of())))
+                .map(b -> new DispatchViews.Shipment(b.getId(), b.getMethod().name(), b.getCarrier(),
+                        b.getTrackingNo(), b.getDriverName(), b.getDriverPhone(), b.getExpectedArrivalDate(),
+                        b.getShippedAt(), b.getReceivedAt(), linesByBatch.getOrDefault(b.getId(), List.of())))
                 .toList();
     }
 

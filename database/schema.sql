@@ -626,13 +626,20 @@ CREATE TABLE public.supplier_shipment (
     id uuid NOT NULL,
     supplier_order_id uuid NOT NULL,
     supplier_org_id uuid NOT NULL,
-    carrier text NOT NULL,
-    tracking_no text NOT NULL,
+    carrier text,
+    tracking_no text,
     shipped_by_user_id uuid NOT NULL,
     shipped_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    version bigint DEFAULT 0 NOT NULL
+    version bigint DEFAULT 0 NOT NULL,
+    method text DEFAULT 'COURIER'::text NOT NULL,
+    driver_name text,
+    driver_phone text,
+    expected_arrival_date date,
+    received_at timestamp with time zone,
+    received_by_ops_user_id uuid,
+    CONSTRAINT supplier_shipment_method_chk CHECK ((((method = 'COURIER'::text) AND (carrier IS NOT NULL) AND (tracking_no IS NOT NULL)) OR ((method = 'SELF'::text) AND (driver_name IS NOT NULL) AND (driver_phone IS NOT NULL))))
 );
 
 -- Name: user_role; Type: TABLE; Schema: public; Owner: -

@@ -61,14 +61,31 @@ export interface SupplierOrderView {
     shipments: SupplierShipmentView[]
 }
 
-/** 供应商发给平台的一批（2026-11-24：承运商 + 运单号必填）。lineIds 是这一批发出的零件行。 */
+/** 发货方式（2026-12-06）：快递物流 / 自送 */
+export type ShipMethod = 'COURIER' | 'SELF'
+
+/**
+ * 供应商发给平台的一批。lineIds 是这一批发出的零件行。
+ * 快递物流有承运商 + 运单号（2026-11-24），自送有送货人 + 电话（2026-12-06）。
+ * 预计送达和收货时间是 2026-12-06 加的：上线前的旧批次没有预计送达，且都按已收到处理。
+ */
 export interface SupplierShipmentView {
     id: string
-    carrier: string
-    trackingNo: string
+    method: ShipMethod
+    carrier?: string | null
+    trackingNo?: string | null
+    driverName?: string | null
+    driverPhone?: string | null
+    expectedArrivalDate?: string | null
     shippedAt: string
+    /** 运营点「已收到」的时间；没收到之前为空 */
+    receivedAt?: string | null
     lineIds: string[]
 }
+
+export type ShipInput =
+    | { method: 'COURIER'; carrier: string; trackingNo: string; expectedArrivalDate: string }
+    | { method: 'SELF'; driverName: string; driverPhone: string; expectedArrivalDate: string }
 
 export interface LinePrice {
     lineId: string
@@ -135,9 +152,9 @@ export function producedSupplierLine(orderId: string, lineId: string): Promise<S
     return http.post<SupplierOrderView>(`/supplier/orders/${orderId}/lines/${lineId}/produced`)
 }
 
-/** 发给平台：整单全部完工才能发；返工 / 重做的行做完后再发那几行。承运商、运单号必填。 */
-export function shipSupplierOrder(orderId: string, carrier: string, trackingNo: string): Promise<SupplierOrderView> {
-    return http.post<SupplierOrderView>(`/supplier/orders/${orderId}/ship`, { carrier, trackingNo })
+/** 发给平台：整单全部完工才能发；返工 / 重做的行做完后再发那几行。 */
+export function shipSupplierOrder(orderId: string, input: ShipInput): Promise<SupplierOrderView> {
+    return http.post<SupplierOrderView>(`/supplier/orders/${orderId}/ship`, input)
 }
 
 export function supplierOrderFileUrl(id: string, lineId: string, fileId: string): Promise<ViewUrl> {

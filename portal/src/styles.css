@@ -707,7 +707,7 @@ tr.trow td{background:var(--panel-2);font-weight:600;border-bottom:1px solid var
   text-align:left;cursor:pointer;font:inherit;}
 .dp-ph{color:var(--faint);}
 .dp-ic{color:var(--faint);font-size:12px;}
-.dp-pop{position:absolute;top:calc(100% + 6px);left:0;z-index:40;width:296px;
+.dp-pop{position:absolute;top:calc(100% + 6px);left:0;z-index:75;width:296px;
   background:var(--panel);border:1px solid var(--line);border-radius:var(--r3);
   box-shadow:0 14px 34px rgba(16,25,36,.16);padding:12px;}
 .dp-head{display:flex;align-items:center;gap:6px;margin-bottom:8px;}
@@ -831,6 +831,9 @@ tr.trow td{background:var(--panel-2);font-weight:600;border-bottom:1px solid var
 .nextstep .x{border:0;background:none;color:var(--muted);cursor:pointer;font:inherit;font-size:15px;line-height:1;padding:4px 6px;}
 .nextstep .x:hover{color:var(--ink);}
 @media (max-width:640px){.nextstep{flex-wrap:wrap;gap:6px 14px;}.nextstep .msg{flex-basis:100%;}}
+/* 派单池：勾选几行后的操作条 + 每张客户订单的标题行（2026-12-06 批量分配） */
+.selbar{display:inline-flex;align-items:center;gap:8px;font-size:13px;margin-block:-4px;}
+tr.grp td{background:var(--panel-2);font-size:12.5px;padding-top:6px;padding-bottom:6px;}
 
 /* Banner 里的「说明 + 动作」一行 */
 .bnr-row{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;}

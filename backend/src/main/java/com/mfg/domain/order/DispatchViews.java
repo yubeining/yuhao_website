@@ -64,9 +64,16 @@ public final class DispatchViews {
 
     /**
      * 供应商发给平台的一批（2026-11-24）：承运商 / 运单号 / 发出时间 / 这一批发了哪几行。
+     * 2026-12-06 加：发货方式、自送的送货人 / 电话、预计送达、运营确认收到的时间（不含是谁点的）。
      * 运营和供应商看的是同一份，里面没有客户信息，两组都能用。
      */
-    public record Shipment(UUID id, String carrier, String trackingNo, Instant shippedAt, List<UUID> lineIds) {
+    public record Shipment(UUID id, String method, String carrier, String trackingNo, String driverName,
+                           String driverPhone, LocalDate expectedArrivalDate, Instant shippedAt, Instant receivedAt,
+                           List<UUID> lineIds) {
+    }
+
+    /** 批量 / 整单分配的结果（2026-12-06）：都进了哪一张生产订单（可能是这次新建的）、放进去了哪几行。 */
+    public record BatchAllocation(UUID opsOrderId, List<UUID> customerOrderPartIds) {
     }
 
     public record Allocation(UUID customerOrderPartId, List<AllocatedPart> parts) {

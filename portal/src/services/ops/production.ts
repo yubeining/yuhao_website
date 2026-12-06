@@ -20,7 +20,7 @@ export interface OpsProductionOrder {
     acceptedAt: string
     signedAt?: string | null
     lines: OpsLine[]
-    /** 供应商每次发给平台的承运商 / 运单号 */
+    /** 供应商每次发给平台的一批：方式、单号或送货人、预计送达、是否已收到 */
     shipments: SupplierShipmentView[]
 }
 
@@ -32,6 +32,11 @@ export function listProduction(page = 1, pageSize = 20): Promise<PagedResponse<O
 export function qcLine(supplierOrderId: string, lineId: string,
                        counts: { pass: number; rework: number; scrap: number }): Promise<OpsProductionOrder> {
     return http.post<OpsProductionOrder>(`/ops/supplier-orders/${supplierOrderId}/lines/${lineId}/qc`, counts)
+}
+
+/** 运营确认这一批已收到（2026-12-06）：收到之后这一批的行才能质检，每批只能点一次。 */
+export function receiveShipment(supplierOrderId: string, shipmentId: string): Promise<OpsProductionOrder> {
+    return http.post<OpsProductionOrder>(`/ops/supplier-orders/${supplierOrderId}/shipments/${shipmentId}/receive`)
 }
 
 export function remakeLine(supplierOrderId: string, lineId: string): Promise<OpsProductionOrder> {

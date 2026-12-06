@@ -338,6 +338,63 @@ class DispatchFlowIT {
                 "dispatch.ops_order_not_assembling");
     }
 
+    /**
+     * 批量分配（2026-12-06）：勾选的几行 / 一整张客户订单，每行全部件数放进同一张生产订单。
+     * 不指定生产订单就新建一张；任何一行不能分，整批都不分。
+     */
+    @Test
+    void batchAllocationPutsWholeLinesIntoOneOrderAllOrNothing() throws Exception {
+        Confirmed order = confirmedOrder("batch", new int[] {3, 4, 5}, "10.00");
+        String a = createOpsOrder();
+        String l0 = order.lineIds().get(0).toString();
+        String l1 = order.lineIds().get(1).toString();
+        String l2 = order.lineIds().get(2).toString();
+
+        JsonNode into = post("/ops/dispatch/allocate-batch",
+                Map.of("customerOrderPartIds", List.of(l0, l1), "opsOrderId", a), ops);
+        assertThat(into.path("opsOrderId").asText()).isEqualTo(a);
+        JsonNode lines = get("/ops/ops-orders/" + a, ops).path("lines");
+        assertThat(lines).hasSize(2);
+        assertThat(lines.get(0).path("quantity").asInt() + lines.get(1).path("quantity").asInt()).isEqualTo(7);
+        assertThat(poolLineIds()).doesNotContain(l0, l1).contains(l2);
+
+        // 有一行已经分过：整批拒，l2 不能被顺手分进去
+        assertConflict(rawPost("/ops/dispatch/allocate-batch",
+                Map.of("customerOrderPartIds", List.of(l2, l0), "opsOrderId", a), ops), "dispatch.line_allocated");
+        assertThat(poolLineIds()).contains(l2);
+        assertThat(get("/ops/ops-orders/" + a, ops).path("lines")).hasSize(2);
+
+        // 不指定生产订单：新建一张
+        JsonNode created = post("/ops/dispatch/allocate-batch", Map.of("customerOrderPartIds", List.of(l2)), ops);
+        String fresh = created.path("opsOrderId").asText();
+        assertThat(fresh).isNotEqualTo(a);
+        assertThat(get("/ops/ops-orders/" + fresh, ops).path("status").asText()).isEqualTo("ASSEMBLING");
+        assertThat(get("/ops/ops-orders/" + fresh, ops).path("lines").get(0).path("quantity").asInt()).isEqualTo(5);
+
+        // 参数：空列表 / 重复行 400；行不存在 404；往已派出的单里分 409
+        assertThat(rawPost("/ops/dispatch/allocate-batch", Map.of("customerOrderPartIds", List.of()), ops)
+                .getStatusCode().value()).isEqualTo(400);
+        Confirmed second = confirmedOrder("batch2", new int[] {1, 2}, "10.00");
+        String s0 = second.lineIds().get(0).toString();
+        assertBad(rawPost("/ops/dispatch/allocate-batch", Map.of("customerOrderPartIds", List.of(s0, s0)), ops),
+                "dispatch.duplicate_line");
+        assertThat(rawPost("/ops/dispatch/allocate-batch",
+                Map.of("customerOrderPartIds", List.of(UUID.randomUUID().toString())), ops)
+                .getStatusCode().value()).isEqualTo(404);
+        ok(rawPost("/ops/ops-orders/" + fresh + "/publish", new PublishBody(LocalDate.now().plusDays(5)), ops));
+        assertConflict(rawPost("/ops/dispatch/allocate-batch",
+                Map.of("customerOrderPartIds", List.of(s0), "opsOrderId", fresh), ops), "dispatch.ops_order_not_assembling");
+        assertThat(poolLineIds()).contains(s0);
+
+        // 整单分配：这张客户订单还没分的行全部放进去
+        JsonNode whole = post("/ops/dispatch/allocate-order", Map.of("customerOrderId", second.id()), ops);
+        assertThat(get("/ops/ops-orders/" + whole.path("opsOrderId").asText(), ops).path("lines")).hasSize(2);
+        assertThat(poolLineIds()).doesNotContain(s0, second.lineIds().get(1).toString());
+        // 已经没有可分的行了
+        assertConflict(rawPost("/ops/dispatch/allocate-order", Map.of("customerOrderId", second.id()), ops),
+                "dispatch.nothing_to_allocate");
+    }
+
     @Test
     void onlyConfirmedOrdersEnterThePoolAndEmptyOrdersCannotBeDispatched() throws Exception {
         Customer c = register("unconfirmed");

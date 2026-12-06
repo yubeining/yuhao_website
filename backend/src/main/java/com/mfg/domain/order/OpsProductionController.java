@@ -2,6 +2,8 @@ package com.mfg.domain.order;
 
 import com.mfg.common.dto.PageQuery;
 import com.mfg.common.dto.PagedResponse;
+import com.mfg.common.security.CurrentUser;
+import com.mfg.common.security.UserPrincipal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.PositiveOrZero;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -38,6 +40,13 @@ class OpsProductionController {
                                         @Valid @RequestBody QcRequest request) {
         return service.qc(id, lineId, new ProductionService.QcInput(request.pass(), request.rework(),
                 request.scrap()));
+    }
+
+    /** 运营确认这一批货已收到（2026-12-06）：收到之后这一批的行才能质检。 */
+    @PostMapping("/ops/supplier-orders/{id}/shipments/{shipmentId}/receive")
+    DispatchViews.OpsProductionOrder receive(@CurrentUser UserPrincipal user, @PathVariable UUID id,
+                                             @PathVariable UUID shipmentId) {
+        return service.receive(id, shipmentId, user.id());
     }
 
     /** 报废件补料：本轮只做原厂重做（同一家、不加钱）。 */

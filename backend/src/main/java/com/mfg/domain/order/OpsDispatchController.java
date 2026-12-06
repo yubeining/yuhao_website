@@ -44,6 +44,16 @@ class OpsDispatchController {
     public record UnallocateRequest(@NotNull UUID customerOrderPartId) {
     }
 
+    /** 批量分配：每行全部件数进同一张生产订单；{@code opsOrderId} 不传 = 新建一张（2026-12-06）。 */
+    public record AllocateBatchRequest(
+            @NotEmpty @Size(max = DispatchService.MAX_BATCH_LINES) List<@NotNull UUID> customerOrderPartIds,
+            UUID opsOrderId) {
+    }
+
+    /** 整单分配：这张客户订单还没分的行全部放进去；{@code opsOrderId} 不传 = 新建一张（2026-12-06）。 */
+    public record AllocateOrderRequest(@NotNull UUID customerOrderId, UUID opsOrderId) {
+    }
+
     /** 对供交期：运营手填，不能早于今天。 */
     public record OfferRequest(@NotEmpty @Size(max = 50) List<@NotNull UUID> supplierOrgIds,
                                @NotNull @FutureOrPresent LocalDate supplierDueDate) {
@@ -61,6 +71,18 @@ class OpsDispatchController {
     DispatchViews.Allocation allocate(@Valid @RequestBody AllocateRequest request) {
         return service.allocate(request.customerOrderPartId(), request.parts().stream()
                 .map(p -> new DispatchService.PartInput(p.opsOrderId(), p.quantity())).toList());
+    }
+
+    @PostMapping("/ops/dispatch/allocate-batch")
+    DispatchViews.BatchAllocation allocateBatch(@CurrentUser UserPrincipal user,
+                                                @Valid @RequestBody AllocateBatchRequest request) {
+        return service.allocateWhole(request.customerOrderPartIds(), request.opsOrderId(), user.id());
+    }
+
+    @PostMapping("/ops/dispatch/allocate-order")
+    DispatchViews.BatchAllocation allocateOrder(@CurrentUser UserPrincipal user,
+                                                @Valid @RequestBody AllocateOrderRequest request) {
+        return service.allocateOrder(request.customerOrderId(), request.opsOrderId(), user.id());
     }
 
     /** 返回空对象：前端按 envelope 解析，data 不能缺。 */

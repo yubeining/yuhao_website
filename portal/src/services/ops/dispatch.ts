@@ -116,6 +116,22 @@ export function allocateLine(customerOrderPartId: string, parts: { opsOrderId: s
     return http.post('/ops/dispatch/allocate', { customerOrderPartId, parts })
 }
 
+/** 批量 / 整单分配的结果：进了哪一张生产订单（不传 opsOrderId 时是新建的那张）。 */
+export interface BatchAllocation {
+    opsOrderId: string
+    customerOrderPartIds: string[]
+}
+
+/** 批量分配（2026-12-06）：每行全部件数进同一张生产订单；opsOrderId 不传 = 新建一张。一行不能分，整批都不分。 */
+export function allocateBatch(customerOrderPartIds: string[], opsOrderId?: string): Promise<BatchAllocation> {
+    return http.post<BatchAllocation>('/ops/dispatch/allocate-batch', { customerOrderPartIds, opsOrderId })
+}
+
+/** 整单分配（2026-12-06）：这张客户订单还没分的行全部放进去。 */
+export function allocateOrder(customerOrderId: string, opsOrderId?: string): Promise<BatchAllocation> {
+    return http.post<BatchAllocation>('/ops/dispatch/allocate-order', { customerOrderId, opsOrderId })
+}
+
 /** 整行所有份一起撤。 */
 export function unallocateLine(customerOrderPartId: string): Promise<unknown> {
     return http.post('/ops/dispatch/unallocate', { customerOrderPartId })

@@ -22,9 +22,10 @@ import { FilePreviewModal, previewKindOf, type PreviewKind } from '../../compone
 import {
     listSupplierOrders, producedSupplierLine, shipSupplierOrder, signSupplierOrder, startSupplierLine,
     supplierOrderFilePreviewUrl, supplierOrderFileUrl, supplierOrderPrices, withdrawSupplierOrder,
-    type OrderPrice, type SupplierOrderView,
+    type OrderPrice, type ShipMethod, type SupplierOrderView,
 } from '../../services'
-import { cancelReason, lineSt, shortId, supplierOrderSt } from '../ops/dispatchStatus'
+import { cancelReason, inTransitLineIds, linePill, shipmentText, shortId, supplierOrderSt } from '../ops/dispatchStatus'
+import { DatePicker, localTodayISO } from '../../components/DatePicker'
 import { useConfirm } from '../../components/ConfirmDialog'
 import { Modal } from '../../components/Modal'
 import { Field, Input } from '../../components/form'
@@ -44,8 +45,12 @@ export function SupplierOrdersPage() {
     const [preview, setPreview] = useState<{ name: string; url: string; kind: PreviewKind; orderId: string; lineId: string; fileId: string } | null>(null)
     /** 正在填发货信息的那张单 */
     const [shipFor, setShipFor] = useState<SupplierOrderView | null>(null)
+    const [method, setMethod] = useState<ShipMethod>('COURIER')
     const [carrier, setCarrier] = useState('')
     const [trackingNo, setTrackingNo] = useState('')
+    const [driverName, setDriverName] = useState('')
+    const [driverPhone, setDriverPhone] = useState('')
+    const [eta, setEta] = useState('')
     const [shipTried, setShipTried] = useState(false)
 
     const load = useCallback(async (pageNo: number) => {
@@ -82,17 +87,28 @@ export function SupplierOrdersPage() {
 
     const ship = (o: SupplierOrderView) => {
         setShipFor(o)
+        setMethod('COURIER')
         setCarrier('')
         setTrackingNo('')
+        setDriverName('')
+        setDriverPhone('')
+        setEta('')
         setShipTried(false)
     }
 
+    /** 快递物流要承运商 + 运单号，自送要送货人 + 电话（2026-12-06）；预计送达两种都要。 */
+    const methodMissing = method === 'COURIER'
+        ? !carrier.trim() || !trackingNo.trim()
+        : !driverName.trim() || !driverPhone.trim()
+
     const submitShip = () => {
         setShipTried(true)
-        if (!shipFor || !carrier.trim() || !trackingNo.trim()) return
+        if (!shipFor || methodMissing || !eta) return
         const id = shipFor.id
         void run(async () => {
-            await shipSupplierOrder(id, carrier.trim(), trackingNo.trim())
+            await shipSupplierOrder(id, method === 'COURIER'
+                ? { method, carrier: carrier.trim(), trackingNo: trackingNo.trim(), expectedArrivalDate: eta }
+                : { method, driverName: driverName.trim(), driverPhone: driverPhone.trim(), expectedArrivalDate: eta })
             setShipFor(null)
             await load(page)
         })
@@ -128,6 +144,7 @@ export function SupplierOrdersPage() {
                 const inFlow = IN_PRODUCTION_FLOW.includes(o.status)
                 const unfinished = o.lines.filter((l) => l.status === 'PENDING' || l.status === 'IN_PRODUCTION').length
                 const readyToShip = o.lines.filter((l) => l.status === 'PRODUCED').length
+                const transit = inTransitLineIds(o.shipments)
                 return (
                     <Card key={o.id} style={{ marginBottom: 16 }}>
                         <CardHead title={t.supplier.orders.cardTitle(shortId(o.id))} right={pill(supplierOrderSt(t)[o.status])} />
@@ -147,7 +164,7 @@ export function SupplierOrdersPage() {
                                 )}
                                 {o.shipments.length > 0 && (
                                     <Fld k={t.shipping.batches} v={o.shipments.map((b) => (
-                                        <div key={b.id}>{t.shipping.batch(b.carrier, b.trackingNo, fmtDateTime(new Date(b.shippedAt)))}</div>
+                                        <div key={b.id}>{shipmentText(t, b)}</div>
                                     ))} mono />
                                 )}
                                 {o.status === 'CANCELLED' && (
@@ -187,7 +204,7 @@ export function SupplierOrdersPage() {
                                             </td>
                                             <td data-label={t.customer.orderDetail.colProgress}>
                                                 {/* 返工 / 重做拆出来的行没有价格 —— 成本供应商自担，合计不变 */}
-                                                {l.status ? pill(lineSt(t)[l.status]) : X}
+                                                {l.status ? pill(linePill(t, l.status, transit.has(l.id))) : X}
                                                 {l.replacesPartId && <div className="t2">{t.supplier.orders.reworkLine}</div>}
                                                 {inFlow && l.status === 'PENDING' && (
                                                     <div><button className="btn qui sm" type="button" disabled={busy}
@@ -259,13 +276,34 @@ export function SupplierOrdersPage() {
                         </>
                     }>
                     <div className="t2" style={{ marginBottom: 8 }}>{t.supplier.orders.shipConfirm}</div>
-                    <Field label={t.shipping.carrier} required>
-                        <Input value={carrier} onChange={setCarrier} bad={shipTried && !carrier.trim()} />
+                    <Field label={t.shipping.method} required>
+                        <div className="seg">
+                            <button type="button" className={method === 'COURIER' ? 'on' : ''}
+                                onClick={() => setMethod('COURIER')}>{t.shipping.methodCourier}</button>
+                            <button type="button" className={method === 'SELF' ? 'on' : ''}
+                                onClick={() => setMethod('SELF')}>{t.shipping.methodSelf}</button>
+                        </div>
                     </Field>
-                    <Field label={t.shipping.trackingNo} required>
-                        <Input value={trackingNo} onChange={setTrackingNo} bad={shipTried && !trackingNo.trim()} onEnter={submitShip} />
+                    {method === 'COURIER' ? <>
+                        <Field label={t.shipping.carrier} required>
+                            <Input value={carrier} onChange={setCarrier} bad={shipTried && !carrier.trim()} />
+                        </Field>
+                        <Field label={t.shipping.trackingNo} required>
+                            <Input value={trackingNo} onChange={setTrackingNo} bad={shipTried && !trackingNo.trim()} />
+                        </Field>
+                    </> : <>
+                        <Field label={t.shipping.driverName} required>
+                            <Input value={driverName} onChange={setDriverName} bad={shipTried && !driverName.trim()} />
+                        </Field>
+                        <Field label={t.shipping.driverPhone} required>
+                            <Input value={driverPhone} onChange={setDriverPhone} bad={shipTried && !driverPhone.trim()} />
+                        </Field>
+                    </>}
+                    <Field label={t.shipping.expectedArrival} required>
+                        <DatePicker value={eta} min={localTodayISO()} onChange={setEta} />
                     </Field>
-                    {shipTried && (!carrier.trim() || !trackingNo.trim()) && <div className="errmsg">{t.shipping.needBoth}</div>}
+                    {shipTried && methodMissing && <div className="errmsg">{method === 'COURIER' ? t.shipping.needBoth : t.shipping.needSelf}</div>}
+                    {shipTried && !methodMissing && !eta && <div className="errmsg">{t.shipping.needArrival}</div>}
                 </Modal>
             )}
             {confirmDialog}
