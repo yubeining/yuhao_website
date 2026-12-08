@@ -103,6 +103,10 @@ export function OpsDispatchPage() {
     }
 
     useEffect(() => { setSelected(new Set()) }, [poolPage])
+    // 分走一批后当前页可能整页空了（比如在最后一页整单分配）：退到还有行的最后一页，别显示「没有待派的零件」
+    useEffect(() => {
+        if (pool && pool.length === 0 && poolTotal > 0 && poolPage > 1) setPoolPage(Math.ceil(poolTotal / 20))
+    }, [pool, poolTotal, poolPage])
 
     const toggle = (id: string) => setSelected((prev) => {
         const next = new Set(prev)

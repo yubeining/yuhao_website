@@ -395,6 +395,96 @@ class DispatchFlowIT {
                 "dispatch.nothing_to_allocate");
     }
 
+    /** 整单分配只放这张客户订单里还没分的行：先单独分走一行，整单分配只带走剩下的。 */
+    @Test
+    void wholeOrderAllocationOnlyTakesTheLinesStillOpen() throws Exception {
+        Confirmed order = confirmedOrder("whole-rest", new int[] {2, 3, 4}, "10.00");
+        String l0 = order.lineIds().get(0).toString();
+        String first = post("/ops/dispatch/allocate-batch", Map.of("customerOrderPartIds", List.of(l0)), ops)
+                .path("opsOrderId").asText();
+
+        JsonNode rest = post("/ops/dispatch/allocate-order", Map.of("customerOrderId", order.id()), ops);
+        assertThat(rest.path("customerOrderPartIds")).hasSize(2);
+        assertThat(rest.path("customerOrderPartIds").toString()).doesNotContain(l0);
+        JsonNode lines = get("/ops/ops-orders/" + rest.path("opsOrderId").asText(), ops).path("lines");
+        assertThat(lines).hasSize(2);
+        assertThat(lines.get(0).path("quantity").asInt() + lines.get(1).path("quantity").asInt()).isEqualTo(7);
+        assertThat(get("/ops/ops-orders/" + first, ops).path("lines")).hasSize(1);
+    }
+
+    /** 整单 / 批量分配的入口检查：超过 100 行拒；订单不存在 404；还没确认报价的单不能分；只有运营能调。 */
+    @Test
+    void batchAndWholeOrderAllocationGuards() throws Exception {
+        List<String> tooMany = new ArrayList<>();
+        for (int i = 0; i <= DispatchService.MAX_BATCH_LINES; i++) {
+            tooMany.add(UUID.randomUUID().toString());
+        }
+        assertThat(rawPost("/ops/dispatch/allocate-batch", Map.of("customerOrderPartIds", tooMany), ops)
+                .getStatusCode().value()).isEqualTo(400);
+        assertThat(rawPost("/ops/dispatch/allocate-order", Map.of("customerOrderId", UUID.randomUUID().toString()), ops)
+                .getStatusCode().value()).isEqualTo(404);
+        assertThat(rawPost("/ops/dispatch/allocate-order", Map.of(), ops).getStatusCode().value()).isEqualTo(400);
+
+        Customer c = register("whole-unconfirmed");
+        SubmittedOrder submitted = submittedOrder(c, 1, 2);
+        assertConflict(rawPost("/ops/dispatch/allocate-order", Map.of("customerOrderId", submitted.id()), ops),
+                "dispatch.order_not_confirmed");
+        assertConflict(rawPost("/ops/dispatch/allocate-batch",
+                Map.of("customerOrderPartIds", List.of(submitted.lineIds().get(0).toString())), ops),
+                "dispatch.order_not_confirmed");
+
+        Confirmed order = confirmedOrder("whole-audience", new int[] {1}, "10.00");
+        Supplier s = supplier("whole-audience", "0.8");
+        String line = order.lineIds().get(0).toString();
+        for (String token : List.of(s.token(), order.customer().token())) {
+            assertThat(rawPost("/ops/dispatch/allocate-batch", Map.of("customerOrderPartIds", List.of(line)), token)
+                    .getStatusCode().value()).isEqualTo(403);
+            assertThat(rawPost("/ops/dispatch/allocate-order", Map.of("customerOrderId", order.id()), token)
+                    .getStatusCode().value()).isEqualTo(403);
+        }
+        assertThat(poolLineIds()).contains(line);
+    }
+
+    /** 一张客户订单超过 100 行没分：整单分配拒（batch_too_large），一行都不动。 */
+    @Test
+    void wholeOrderAllocationRefusesMoreThanTheBatchLimit() throws Exception {
+        Confirmed order = confirmedOrder("whole-big", new int[DispatchService.MAX_BATCH_LINES + 1], "10.00");
+        assertBad(rawPost("/ops/dispatch/allocate-order", Map.of("customerOrderId", order.id()), ops),
+                "dispatch.batch_too_large");
+        assertThat(jdbc.queryForObject("select count(*) from ops_order_part where upstream_part_id in (select id from"
+                + " customer_order_part where customer_order_id = ?)", Long.class, UUID.fromString(order.id())))
+                .isZero();
+    }
+
+    /** 两个运营同时把同一行批量分进不同的生产订单：只有一个成功，这一行只分出去一次。 */
+    @Test
+    void twoBatchAllocationsOfTheSameLineAtOnceOnlyOneWins() throws Exception {
+        Confirmed order = confirmedOrder("race-batch", new int[10], "10.00");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int round = 0; round < 10; round++) {
+                String a = createOpsOrder();
+                String line = order.lineIds().get(round).toString();
+                CyclicBarrier go = new CyclicBarrier(2);
+                Future<ResponseEntity<String>> r1 = pool.submit(() -> {
+                    go.await();
+                    return rawPost("/ops/dispatch/allocate-batch",
+                            Map.of("customerOrderPartIds", List.of(line), "opsOrderId", a), ops);
+                });
+                Future<ResponseEntity<String>> r2 = pool.submit(() -> {
+                    go.await();
+                    return rawPost("/ops/dispatch/allocate-batch", Map.of("customerOrderPartIds", List.of(line)), ops);
+                });
+                assertThat(List.of(r1.get().getStatusCode().value(), r2.get().getStatusCode().value()))
+                        .as("round %d", round).containsExactlyInAnyOrder(200, 409);
+                assertThat(jdbc.queryForObject("select count(*) from ops_order_part where upstream_part_id = ?",
+                        Long.class, UUID.fromString(line))).as("round %d", round).isEqualTo(1);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     @Test
     void onlyConfirmedOrdersEnterThePoolAndEmptyOrdersCannotBeDispatched() throws Exception {
         Customer c = register("unconfirmed");
@@ -683,10 +773,16 @@ class DispatchFlowIT {
         return post("/ops/ops-orders", null, ops).path("id").asText();
     }
 
+    /** 派单池全部页的行 id（同一个测试库里别的用例可能留下一大张单，只看第一页会漏）。 */
     private List<String> poolLineIds() throws Exception {
         List<String> ids = new ArrayList<>();
-        get("/ops/dispatch/pool", ops).path("items").forEach(n -> ids.add(n.path("customerOrderPartId").asText()));
-        return ids;
+        for (int page = 1; ; page++) {
+            JsonNode items = get("/ops/dispatch/pool?page=" + page, ops).path("items");
+            if (items.isEmpty()) {
+                return ids;
+            }
+            items.forEach(n -> ids.add(n.path("customerOrderPartId").asText()));
+        }
     }
 
     private List<String> offerIds(Supplier s) throws Exception {

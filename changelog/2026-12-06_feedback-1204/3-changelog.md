@@ -72,6 +72,11 @@ The requirement is in `1-requirement.md` and the approved plan in `2-implementat
 - **Table jumped when the first row was ticked.** The selection bar was a separate row above the table, which pushed it about 40px down, so the next click missed its row. The bar moved into the card header, with `margin-block:-4px` so the header height does not change. Measured shift is now 0.
 - **Receipt confirm text** repeated "· 运输中". It now uses `shipmentHead` (no status) followed by "。".
 
+### Found by the follow-up tests (2026-12-08)
+
+- **Empty last page after allocating.** Allocating a whole order from the last page of the to-dispatch list left the page empty: the header said "1 行" while the body said "没有待派的零件", and the remaining line sat out of view on page 1. The page now falls back to the last page that still has lines.
+- **Added tests.** 8 ITs cover the gaps in `docs/test-cases/feedback-1204.md`. `DispatchFlowIT.poolLineIds` now reads every page, because one of the new tests leaves a 101-line order in the shared test database. The migration backfill and CHECK constraint were checked on a scratch database built from the real migration files.
+
 ## Verification (2026-12-06)
 
 | Check | Result |

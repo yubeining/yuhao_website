@@ -391,6 +391,97 @@ class ProductionFlowIT {
         assertConserved(s, 3);
     }
 
+    /**
+     * 发货字段的边界（2026-12-06）：发货方式只认 COURIER / SELF；预计送达按 UTC 今天算、往前容一天
+     * （东八区的供应商早上发货时 UTC 还是昨天），再往前就拒；送货人 100 字、电话 50 字为上限。
+     */
+    @Test
+    void shipChecksMethodArrivalWindowAndFieldLengths() throws Exception {
+        LocalDate today = LocalDate.now(java.time.ZoneOffset.UTC);
+        Signed s = signed("ship-edge", 2);
+        String line = lineId(s);
+        ok(rawPost(supplierLine(s, line) + "/start", null, s.supplier().token()));
+        ok(rawPost(supplierLine(s, line) + "/produced", null, s.supplier().token()));
+        String ship = "/supplier/orders/" + s.supplierOrderId() + "/ship";
+
+        assertBadRequest(rawPost(ship, new SupplierShipBody("PIGEON", null, null, "Zhang San", "13800000000", TOMORROW),
+                s.supplier().token()), "production.ship_method_invalid");
+        assertBadRequest(rawPost(ship, new SupplierShipBody("SELF", null, null, "Zhang San", "13800000000",
+                today.minusDays(2)), s.supplier().token()), "production.arrival_in_past");
+        assertThat(rawPost(ship, self("x".repeat(101), "13800000000"), s.supplier().token())
+                .getStatusCode().value()).isEqualTo(400);
+        assertThat(rawPost(ship, self("Zhang San", "1".repeat(51)), s.supplier().token())
+                .getStatusCode().value()).isEqualTo(400);
+        assertThat(get("/supplier/orders/" + s.supplierOrderId(), s.supplier().token()).path("shipments")).isEmpty();
+
+        JsonNode yesterday = post(ship, new SupplierShipBody("SELF", null, null, "x".repeat(100), "1".repeat(50),
+                today.minusDays(1)), s.supplier().token());
+        assertThat(yesterday.path("shipments").get(0).path("expectedArrivalDate").asText())
+                .isEqualTo(today.minusDays(1).toString());
+
+        Signed t = signed("ship-today", 1);
+        String tl = lineId(t);
+        ok(rawPost(supplierLine(t, tl) + "/start", null, t.supplier().token()));
+        ok(rawPost(supplierLine(t, tl) + "/produced", null, t.supplier().token()));
+        JsonNode sameDay = post("/supplier/orders/" + t.supplierOrderId() + "/ship",
+                new SupplierShipBody("COURIER", "SF", "SF9", null, null, today), t.supplier().token());
+        assertThat(sameDay.path("shipments").get(0).path("expectedArrivalDate").asText()).isEqualTo(today.toString());
+    }
+
+    /** 收货的批次必须挂在路径里那张供应商订单下：拿别的单的批次 id 去点，一律 404，那一批也不会被记成已收到。 */
+    @Test
+    void receivingAShipmentThroughAnotherOrdersPathIsNotFound() throws Exception {
+        Signed a = signed("recv-a", 1);
+        Signed b = signed("recv-b", 1);
+        for (Signed s : List.of(a, b)) {
+            String l = lineId(s);
+            ok(rawPost(supplierLine(s, l) + "/start", null, s.supplier().token()));
+            ok(rawPost(supplierLine(s, l) + "/produced", null, s.supplier().token()));
+            ok(rawPost("/supplier/orders/" + s.supplierOrderId() + "/ship", SHIP, s.supplier().token()));
+        }
+        String bShipment = get("/supplier/orders/" + b.supplierOrderId(), b.supplier().token())
+                .path("shipments").get(0).path("id").asText();
+
+        assertThat(rawPost("/ops/supplier-orders/" + a.supplierOrderId() + "/shipments/" + bShipment + "/receive",
+                null, ops).getStatusCode().value()).isEqualTo(404);
+        JsonNode bBatch = get("/supplier/orders/" + b.supplierOrderId(), b.supplier().token()).path("shipments").get(0);
+        assertThat(bBatch.path("receivedAt").isNull() || bBatch.path("receivedAt").isMissingNode()).isTrue();
+        assertConflict(rawPost(opsLine(b, lineId(b)) + "/qc", new QcBody(1, 0, 0), ops), "production.not_received");
+    }
+
+    /** 两个运营同时点同一批「已收到」：只有一个成功，收货时间只记一次。 */
+    @Test
+    void twoOperatorsReceivingTheSameShipmentAtOnceOnlyOneWins() throws Exception {
+        for (int round = 0; round < 3; round++) {
+            Signed s = signed("recv-race-" + round, 1);
+            String l = lineId(s);
+            ok(rawPost(supplierLine(s, l) + "/start", null, s.supplier().token()));
+            ok(rawPost(supplierLine(s, l) + "/produced", null, s.supplier().token()));
+            String id = post("/supplier/orders/" + s.supplierOrderId() + "/ship", SHIP, s.supplier().token())
+                    .path("shipments").get(0).path("id").asText();
+            String receive = "/ops/supplier-orders/" + s.supplierOrderId() + "/shipments/" + id + "/receive";
+            assertThat(inParallel(() -> rawPost(receive, null, ops))).as("round %d", round).isEqualTo(1);
+        }
+    }
+
+    /** 客户端看不到供应商怎么发的货：送货人、电话、预计送达都不出现在客户的订单响应里（客户自己的 receivedAt 是平台发给客户那一段，另一回事）。 */
+    @Test
+    void theCustomerNeverSeesHowTheSupplierShipped() throws Exception {
+        Signed s = signed("ship-privacy", 1);
+        String l = lineId(s);
+        ok(rawPost(supplierLine(s, l) + "/start", null, s.supplier().token()));
+        ok(rawPost(supplierLine(s, l) + "/produced", null, s.supplier().token()));
+        ok(rawPost("/supplier/orders/" + s.supplierOrderId() + "/ship", self("Driver Zhou", "13912345678"),
+                s.supplier().token()));
+        receiveAll(s);
+
+        ResponseEntity<String> res = exchange("/customer/orders/" + s.customerOrderId(), HttpMethod.GET, null,
+                s.customer().token());
+        ok(res);
+        assertThat(res.getBody()).doesNotContain("Driver Zhou").doesNotContain("13912345678")
+                .doesNotContain("driver").doesNotContain("expectedArrival");
+    }
+
     /** 运营整单发给客户（承运商 + 运单号必填，只有待发货的单能发）→ 客户确认收货 → 已完成。 */
     @Test
     void opsShipsTheReadyOrderAndTheCustomerConfirmsReceipt() throws Exception {
