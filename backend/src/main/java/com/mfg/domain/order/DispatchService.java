@@ -407,7 +407,7 @@ class DispatchService implements OrderDispatching {
 
     private void lockConfirmed(UUID customerOrderId) {
         CustomerOrder order = customerOrders.lockSubmittedById(customerOrderId)
-                .orElseThrow(() -> BusinessException.notFound("order.line_not_found"));
+                .orElseThrow(() -> BusinessException.notFound("order.not_found"));
         if (order.getStatus() != CustomerOrder.Status.CONFIRMED) {
             throw BusinessException.conflict("dispatch.order_not_confirmed");
         }

@@ -103,3 +103,12 @@ The requirement is in `1-requirement.md` and the approved plan in `2-implementat
   - In the ops production card, the shipment text sits in a quarter-width field and wraps over 4–5 lines. Making it full width needs a new prop on `Fld`.
   - Dispatch page errors (for example 请选一张生产订单) show in the banner at the page top, out of view while the picker is scrolled into view. The per-row 分配 picker has the same behaviour.
 - **en strings:** the en block lacked some pre-existing `production.*` codes. The new codes were added; the old gap is untouched.
+
+## Found on the production run (2026-12-08)
+
+Every case that could run on production passed. Two small issues were fixed afterwards:
+
+- **Long driver name overflowed the card.** A 100-char name with no spaces ran past the card edge on the supplier orders page and the ops production page. `.fld .v` now has `overflow-wrap:anywhere`, so it breaks only when a word cannot fit.
+- **Wrong error code for a missing order.** `allocate-order` with an unknown order returned `order.line_not_found`. `lockConfirmed` now throws `order.not_found` (an existing code that has zh/en strings). This also covers lines whose order is not submitted. `DispatchFlowIT.batchAndWholeOrderAllocationGuards` asserts the code.
+
+Checks: `DispatchFlowIT` 20/0, `ProductionFlowIT` 15/0, `npm run build` exit 0.

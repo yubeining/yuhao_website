@@ -421,8 +421,10 @@ class DispatchFlowIT {
         }
         assertThat(rawPost("/ops/dispatch/allocate-batch", Map.of("customerOrderPartIds", tooMany), ops)
                 .getStatusCode().value()).isEqualTo(400);
-        assertThat(rawPost("/ops/dispatch/allocate-order", Map.of("customerOrderId", UUID.randomUUID().toString()), ops)
-                .getStatusCode().value()).isEqualTo(404);
+        ResponseEntity<String> missing = rawPost("/ops/dispatch/allocate-order",
+                Map.of("customerOrderId", UUID.randomUUID().toString()), ops);
+        assertThat(missing.getStatusCode().value()).isEqualTo(404);
+        assertThat(json.readTree(missing.getBody()).path("message").asText()).isEqualTo("order.not_found");
         assertThat(rawPost("/ops/dispatch/allocate-order", Map.of(), ops).getStatusCode().value()).isEqualTo(400);
 
         Customer c = register("whole-unconfirmed");
