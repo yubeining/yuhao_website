@@ -355,6 +355,8 @@ export interface Strings {
             poolTitle: string; poolCount: (n: number) => string
             colCustomerOrder: string; colMaterialSurface: string; colSubmitted: string
             allocate: string; poolEmpty: string; poolEmptySub: string
+            filterCustomer: string; filterOrder: string; filterCode: string; filterAll: string; filterQuery: string
+            noMatch: string; noMatchSub: string
             pickTitle: (code: string, name: string, qty: number) => string
             colOpsOrder: string; colExistingLines: string; colSplitQty: string
             unitPieces: string; noAssembling: string; noAssemblingSub: string
@@ -866,6 +868,8 @@ export const STRINGS: Record<Lang, Strings> = {
                 colCustomerOrder: '客户 / 订单', colMaterialSurface: '材料 / 表面处理', colSubmitted: '客户提交',
                 allocate: '分配', poolEmpty: '没有待派的零件',
                 poolEmptySub: '客户确认报价后，零件会出现在这里',
+                filterCustomer: '客户', filterOrder: '客户订单', filterCode: '图号', filterAll: '全部', filterQuery: '查询',
+                noMatch: '没有符合条件的零件', noMatchSub: '换个条件再查',
                 pickTitle: (code, name, qty) => `分配：${code} · ${name} · ${qty} 件`,
                 colOpsOrder: '生产订单（组装中）', colExistingLines: '已有零件行', colSplitQty: '这一行分几件',
                 unitPieces: '件', noAssembling: '没有组装中的生产订单',
@@ -1522,6 +1526,8 @@ export const STRINGS: Record<Lang, Strings> = {
                 colCustomerOrder: 'Customer / order', colMaterialSurface: 'Material / finishing', colSubmitted: 'Submitted',
                 allocate: 'Allocate', poolEmpty: 'No parts to dispatch',
                 poolEmptySub: 'Parts appear here once the customer confirms a quote',
+                filterCustomer: 'Customer', filterOrder: 'Customer order', filterCode: 'Drawing no.', filterAll: 'All', filterQuery: 'Search',
+                noMatch: 'No parts match', noMatchSub: 'Try other conditions',
                 pickTitle: (code, name, qty) => `Allocate: ${code} · ${name} · ${qty} pcs`,
                 colOpsOrder: 'Production order (assembling)', colExistingLines: 'Existing lines', colSplitQty: 'Pieces in this line',
                 unitPieces: 'pcs', noAssembling: 'No production order in assembling',

@@ -63,8 +63,8 @@ class OpsDispatchController {
     }
 
     @GetMapping("/ops/dispatch/pool")
-    PagedResponse<DispatchViews.PoolLine> pool(PageQuery page) {
-        return service.pool(page);
+    PagedResponse<DispatchViews.PoolLine> pool(PageQuery page, DispatchService.PoolFilter filter) {
+        return service.pool(page, filter);
     }
 
     @PostMapping("/ops/dispatch/allocate")

@@ -8,7 +8,7 @@
  */
 
 import { useAutoClear } from '../../components/useAutoClear'
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { useBusy } from '../../components/useBusy'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Input } from '../../components/form'
@@ -20,8 +20,9 @@ import { useI18n } from '../../i18n/I18nProvider'
 import { fmtDate, fmtDateTime, X } from '../../lib/format'
 import {
     allocateBatch, allocateLine, allocateOrder, createOpsDispatchOrder, dispatchPool, listOpsDispatchOrders,
-    type OpsOrderSummary, type PoolLine,
+    type OpsOrderSummary, type PoolFilter, type PoolLine,
 } from '../../services'
+import { FilterField } from './accounts/shared'
 import { dispatchMode, opsOrderSt, shortId } from './dispatchStatus'
 import { Pagination } from '../../components/Pagination'
 
@@ -43,7 +44,26 @@ export function OpsDispatchPage() {
     }, { replace: true })
     const setPoolPage = setPageParam('pp')
     const setOrdersPage = setPageParam('op')
+    // ★ 待派列表筛选（2026-12-23）：已生效的条件也放在网址里（?fc=&fo=&fm=&fn=），从生产订单详情返回时不丢。
+    //   两个下拉一选就生效；两个输入框回车 / 点「查询」才生效。条件一变就回第 1 页、清掉勾选。
+    const fc = params.get('fc') ?? ''
+    const fo = params.get('fo') ?? ''
+    const fm = params.get('fm') ?? ''
+    const fn = params.get('fn') ?? ''
+    const filter = useMemo<PoolFilter>(() => ({ customerOrgId: fc, customerOrderId: fo, materialSurface: fm, code: fn }), [fc, fo, fm, fn])
+    const filtering = !!(fc || fo || fm || fn)
+    const [matDraft, setMatDraft] = useState(fm)
+    const [codeDraft, setCodeDraft] = useState(fn)
+    const applyFilter = (patch: Partial<Record<'fc' | 'fo' | 'fm' | 'fn', string>>) => setParams((prev) => {
+        const next = new URLSearchParams(prev)
+        for (const [k, v] of Object.entries(patch)) if (v) next.set(k, v); else next.delete(k)
+        next.delete('pp')
+        return next
+    }, { replace: true })
+    const query = () => applyFilter({ fm: matDraft.trim(), fn: codeDraft.trim() })
     const [pool, setPool] = useState<PoolLine[] | null>(null)
+    // 下拉选项：不带条件的待派列表（前 200 行）里出现过的客户和客户订单
+    const [optionLines, setOptionLines] = useState<PoolLine[]>([])
     const [poolTotal, setPoolTotal] = useState(0)
     const [orders, setOrders] = useState<OpsOrderSummary[] | null>(null)
     const [ordersTotal, setOrdersTotal] = useState(0)
@@ -66,12 +86,14 @@ export function OpsDispatchPage() {
 
     const load = useCallback(async (poolPageNo: number, ordersPageNo: number) => {
         try {
-            const [p, o, a] = await Promise.all([
-                dispatchPool(poolPageNo, 20),
+            const [p, o, a, opts] = await Promise.all([
+                dispatchPool(poolPageNo, 20, filter),
                 listOpsDispatchOrders(undefined, ordersPageNo, 20),
                 listOpsDispatchOrders('ASSEMBLING', 1, 200),
+                dispatchPool(1, 200),
             ])
             setPool(p.items)
+            setOptionLines(opts.items)
             setPoolTotal(p.total)
             setOrders(o.items)
             setOrdersTotal(o.total)
@@ -80,7 +102,7 @@ export function OpsDispatchPage() {
         } catch (e) {
             setErr(errorText(t, e))
         }
-    }, [t])
+    }, [t, filter])
 
     useEffect(() => { void load(poolPage, ordersPage) }, [load, poolPage, ordersPage])
 
@@ -102,11 +124,16 @@ export function OpsDispatchPage() {
         setOk(null)
     }
 
-    useEffect(() => { setSelected(new Set()) }, [poolPage])
+    useEffect(() => { setSelected(new Set()) }, [poolPage, filter])
     // 分走一批后当前页可能整页空了（比如在最后一页整单分配）：退到还有行的最后一页，别显示「没有待派的零件」
     useEffect(() => {
         if (pool && pool.length === 0 && poolTotal > 0 && poolPage > 1) setPoolPage(Math.ceil(poolTotal / 20))
     }, [pool, poolTotal, poolPage])
+
+    const customerOptions = [...new Map(optionLines.map((l) => [l.customerOrgId, l.customerName ?? X])).entries()]
+    const orderOptions = [...new Map(optionLines
+        .filter((l) => !fc || l.customerOrgId === fc)
+        .map((l) => [l.customerOrderId, l.orderTitle || t.common.untitledOrder])).entries()]
 
     const toggle = (id: string) => setSelected((prev) => {
         const next = new Set(prev)
@@ -184,6 +211,30 @@ export function OpsDispatchPage() {
                             <button className="btn sm" type="button" onClick={() => setSelected(new Set())}>{t.ops.dispatchPage.clearSelection}</button>
                         </span>
                     ) : undefined} />
+                <CardBody>
+                    <div className="fbar">
+                        <FilterField label={t.ops.dispatchPage.filterCustomer}>
+                            {/* 换客户时清掉客户订单：别的客户的订单留着只会筛出空表 */}
+                            <select className="inp" value={fc} onChange={(e) => applyFilter({ fc: e.target.value, fo: '' })} style={{ width: 200 }}>
+                                <option value="">{t.ops.dispatchPage.filterAll}</option>
+                                {customerOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                            </select>
+                        </FilterField>
+                        <FilterField label={t.ops.dispatchPage.filterOrder}>
+                            <select className="inp" value={fo} onChange={(e) => applyFilter({ fo: e.target.value })} style={{ width: 200 }}>
+                                <option value="">{t.ops.dispatchPage.filterAll}</option>
+                                {orderOptions.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+                            </select>
+                        </FilterField>
+                        <FilterField label={t.ops.dispatchPage.colMaterialSurface}>
+                            <Input value={matDraft} onChange={setMatDraft} onEnter={query} style={{ width: 180 }} />
+                        </FilterField>
+                        <FilterField label={t.ops.dispatchPage.filterCode}>
+                            <Input value={codeDraft} onChange={setCodeDraft} onEnter={query} style={{ width: 160 }} />
+                        </FilterField>
+                        <button className="btn pri" type="button" onClick={query}>{t.ops.dispatchPage.filterQuery}</button>
+                    </div>
+                </CardBody>
                 {pool === null ? (
                     <CardBody><Pending err={err} onRetry={() => void load(poolPage, ordersPage)} /></CardBody>
                 ) : pool.length ? (
@@ -232,7 +283,9 @@ export function OpsDispatchPage() {
                             onChange={setPoolPage} />
                     </CardBody>
                 ) : (
-                    <CardBody><Empty text={t.ops.dispatchPage.poolEmpty} sub={t.ops.dispatchPage.poolEmptySub} /></CardBody>
+                    <CardBody>{filtering
+                        ? <Empty text={t.ops.dispatchPage.noMatch} sub={t.ops.dispatchPage.noMatchSub} />
+                        : <Empty text={t.ops.dispatchPage.poolEmpty} sub={t.ops.dispatchPage.poolEmptySub} />}</CardBody>
                 )}
             </Card>
 

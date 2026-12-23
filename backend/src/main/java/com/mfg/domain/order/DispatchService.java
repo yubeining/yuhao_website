@@ -15,6 +15,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -74,9 +75,31 @@ class DispatchService implements OrderDispatching {
 
     // ---------- 派单池 ----------
 
+    /**
+     * 待派列表的筛选条件（2026-12-23）。都可空，给了几个就要同时满足。
+     * 客户、客户订单精确匹配；材料 / 表面处理、图号是客户清单里的自由文字，包含关键字就算，不分大小写。
+     * 材料 / 表面处理是界面上的一个框（2026-12-23 原型），材料或表面处理里有这个关键字都算。
+     */
+    public record PoolFilter(UUID customerOrgId, UUID customerOrderId, String materialSurface, String code) {
+
+        boolean matches(DispatchViews.PoolLine l) {
+            return (customerOrgId == null || customerOrgId.equals(l.customerOrgId()))
+                    && (customerOrderId == null || customerOrderId.equals(l.customerOrderId()))
+                    && (contains(l.material(), materialSurface) || contains(l.surfaceTreatment(), materialSurface))
+                    && contains(l.code(), code);
+        }
+
+        private static boolean contains(String value, String keyword) {
+            if (keyword == null || keyword.isBlank()) {
+                return true;
+            }
+            return value != null && value.toLowerCase(Locale.ROOT).contains(keyword.strip().toLowerCase(Locale.ROOT));
+        }
+    }
+
     /** 已确认报价的客户订单里、还没拆进任何生产订单的行。先提交的在前。 */
     @Transactional(readOnly = true)
-    public PagedResponse<DispatchViews.PoolLine> pool(PageQuery page) {
+    public PagedResponse<DispatchViews.PoolLine> pool(PageQuery page, PoolFilter filter) {
         List<CustomerOrder> confirmed = customerOrders.findByStatusOrderBySubmittedAtAsc(CustomerOrder.Status.CONFIRMED);
         if (confirmed.isEmpty()) {
             return PagedResponse.slice(List.of(), page.page(), page.size());
@@ -95,7 +118,7 @@ class DispatchService implements OrderDispatching {
             return new DispatchViews.PoolLine(l.getId(), l.getCustomerOrderId(), l.getCustomerOrgId(), v.customerName(),
                     v.orderTitle(), v.code(), v.partName(), l.getQuantity(), v.material(), v.surfaceTreatment(),
                     orderById.get(l.getCustomerOrderId()).getSubmittedAt());
-        }).toList(), page.page(), page.size());
+        }).filter(filter::matches).toList(), page.page(), page.size());
     }
 
     // ---------- 生产订单 ----------

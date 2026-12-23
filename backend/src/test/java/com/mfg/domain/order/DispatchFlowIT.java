@@ -487,6 +487,35 @@ class DispatchFlowIT {
         }
     }
 
+    /** 待派列表筛选（2026-12-23）：客户、客户订单、材料 / 表面处理（关键字）、图号（部分匹配），几个条件同时满足。 */
+    @Test
+    void thePoolFiltersByCustomerOrderMaterialSurfaceAndCode() throws Exception {
+        Confirmed a = confirmedOrder("filter-a", new int[] {1, 2}, "10.00");
+        Confirmed b = confirmedOrder("filter-b", new int[] {3}, "10.00");
+        String a0 = a.lineIds().get(0).toString();
+        String a1 = a.lineIds().get(1).toString();
+        String b0 = b.lineIds().get(0).toString();
+
+        assertThat(poolLineIds("customerOrgId=" + a.customer().orgId())).containsExactlyInAnyOrder(a0, a1);
+        assertThat(poolLineIds("customerOrderId=" + b.id())).containsExactly(b0);
+
+        // 材料 / 表面处理是一个框：材料（AL6061）或表面处理（Anodized）里有这个关键字都算，不分大小写
+        assertThat(poolLineIds("customerOrgId=" + a.customer().orgId() + "&materialSurface=6061")).containsExactlyInAnyOrder(a0, a1);
+        assertThat(poolLineIds("customerOrgId=" + a.customer().orgId() + "&materialSurface=anod")).containsExactlyInAnyOrder(a0, a1);
+        assertThat(poolLineIds("customerOrgId=" + a.customer().orgId() + "&materialSurface=steel")).isEmpty();
+
+        // 图号输入一部分就能找到，不分大小写
+        String b0Code = poolLine(b0).path("code").asText();
+        assertThat(poolLineIds("code=" + b0Code.substring(3).toLowerCase())).containsExactly(b0);
+
+        // 条件同时满足：A 的客户 + B 的图号 → 一行都没有
+        assertThat(poolLineIds("customerOrgId=" + a.customer().orgId() + "&code=" + b0Code)).isEmpty();
+
+        // 已经分走的行筛出来也不会出现
+        allocate(a.lineIds().get(0), Map.of(createOpsOrder(), 1));
+        assertThat(poolLineIds("customerOrgId=" + a.customer().orgId())).containsExactly(a1);
+    }
+
     @Test
     void onlyConfirmedOrdersEnterThePoolAndEmptyOrdersCannotBeDispatched() throws Exception {
         Customer c = register("unconfirmed");
@@ -777,13 +806,33 @@ class DispatchFlowIT {
 
     /** 派单池全部页的行 id（同一个测试库里别的用例可能留下一大张单，只看第一页会漏）。 */
     private List<String> poolLineIds() throws Exception {
+        return poolLineIds("");
+    }
+
+    /** 带筛选条件的派单池全部页的行 id；{@code filter} 是不带 ? 的查询串。 */
+    private List<String> poolLineIds(String filter) throws Exception {
         List<String> ids = new ArrayList<>();
         for (int page = 1; ; page++) {
-            JsonNode items = get("/ops/dispatch/pool?page=" + page, ops).path("items");
+            JsonNode items = get("/ops/dispatch/pool?page=" + page + (filter.isEmpty() ? "" : "&" + filter), ops)
+                    .path("items");
             if (items.isEmpty()) {
                 return ids;
             }
             items.forEach(n -> ids.add(n.path("customerOrderPartId").asText()));
+        }
+    }
+
+    private JsonNode poolLine(String lineId) throws Exception {
+        for (int page = 1; ; page++) {
+            JsonNode items = get("/ops/dispatch/pool?page=" + page, ops).path("items");
+            if (items.isEmpty()) {
+                throw new AssertionError("line not in pool: " + lineId);
+            }
+            for (JsonNode n : items) {
+                if (n.path("customerOrderPartId").asText().equals(lineId)) {
+                    return n;
+                }
+            }
         }
     }
 

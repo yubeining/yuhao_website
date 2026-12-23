@@ -107,8 +107,18 @@ export interface OpsSupplierPrice {
     lines: { opsOrderLineId: string; quantity: number; baseUnitPriceCny: number; unitPriceCny: number; lineTotalCny: number }[]
 }
 
-export function dispatchPool(page = 1, pageSize = 20): Promise<PagedResponse<PoolLine>> {
-    return http.get<PagedResponse<PoolLine>>(`/ops/dispatch/pool?page=${page}&pageSize=${pageSize}`)
+/** 待派列表的筛选条件（2026-12-23）。空的不传；给了几个就要同时满足。材料 / 表面处理、图号是包含关键字就算。 */
+export interface PoolFilter {
+    customerOrgId?: string
+    customerOrderId?: string
+    materialSurface?: string
+    code?: string
+}
+
+export function dispatchPool(page = 1, pageSize = 20, filter: PoolFilter = {}): Promise<PagedResponse<PoolLine>> {
+    const q = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+    for (const [k, v] of Object.entries(filter)) if (v) q.set(k, v)
+    return http.get<PagedResponse<PoolLine>>(`/ops/dispatch/pool?${q}`)
 }
 
 /** 各份数量之和必须等于该行数量。 */
