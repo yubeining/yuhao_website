@@ -1102,5 +1102,61 @@ textarea.inp{resize:vertical;min-height:72px;line-height:1.5;}
   <p class="t2" style="margin-top:10px">客户能不能看到这些：和文档 12 §7「客户看不到返工报废」冲突，待确认，图里不画客户页。</p>
 </section>
 
+<!-- ⑦ 供应商订单详情页（#7，只出原型） -->
+<section class="mock" id="m7">
+  <p class="cap"><b>图 7 供应商 · 订单详情（新页面）</b>点「我的订单」里的订单号进来；页面上的内容都是现在已经有的数据，只是集中到一页</p>
+  <div class="t2" style="margin-bottom:10px">← 我的订单</div>
+  <div class="card" style="margin-bottom:14px">
+    <div class="chead"><h2>订单 05261296</h2><span class="sp"></span><span class="pill in">生产中</span></div>
+    <div class="cbody"><div class="fields">
+      <div class="fld"><span class="k">交期</span><span class="v m">2026-12-18</span></div>
+      <div class="fld"><span class="k">合计</span><span class="v m">¥ 400.00</span></div>
+      <div class="fld"><span class="k">接单时间</span><span class="v m">2026-12-08 15:58</span></div>
+      <div class="fld"><span class="k">签字时间</span><span class="v m">2026-12-09 10:20</span></div>
+    </div></div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px">
+    <div class="chead"><h2>合同扫描件</h2><span class="sp"></span><button class="btn sm" type="button">补传</button></div>
+    <div class="cbody">
+      <div class="m">合同-第1页.jpg · 2026-12-09 10:20</div>
+      <div class="m">合同-第2页.jpg · 2026-12-09 10:31</div>
+      <div class="t2" style="margin-top:6px">只看文件名和上传时间，不能下载（2026-12-23）</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px">
+    <div class="chead"><h2>零件</h2><span class="rid">3 行</span></div>
+    <div class="cbody flush"><div class="tw"><table>
+      <thead><tr><th>图号</th><th>名称</th><th>材料 / 表面处理</th><th class="n">数量</th><th class="n">单价 ¥</th><th class="n">小计 ¥</th><th>图纸</th><th>进度</th><th>质检记录</th></tr></thead>
+      <tbody>
+        <tr><td class="m">QA-D010</td><td class="t1">QA part 10</td><td>6061<div class="t2">本色阳极</div></td><td class="n">2</td><td class="n">80.00</td><td class="n">400.00</td><td><button class="btn qui sm" type="button">QA-D010.pdf</button></td><td><span class="pill ok">质检合格</span></td><td class="t2">—</td></tr>
+        <tr><td class="m">QA-D010</td><td class="t1">QA part 10<div class="t2">返工 / 重做件</div></td><td>6061<div class="t2">本色阳极</div></td><td class="n">2</td><td class="n">—</td><td class="n">—</td><td><button class="btn qui sm" type="button">QA-D010.pdf</button></td><td><span class="pill ne">待开工</span><div><button class="btn qui sm" type="button">开工</button></div></td>
+          <td><div>返工：孔位偏 0.2mm，第 3、4 件</div><div class="mfiles" style="margin-top:4px"><button class="btn qui sm" type="button">孔位-1.jpg</button><button class="btn qui sm" type="button">标注图纸.pdf</button></div></td></tr>
+        <tr><td class="m">QA-D010</td><td class="t1">QA part 10</td><td>6061<div class="t2">本色阳极</div></td><td class="n">1</td><td class="n">—</td><td class="n">—</td><td><button class="btn qui sm" type="button">QA-D010.pdf</button></td><td><span class="pill ba">已报废</span></td>
+          <td><div>报废：表面划伤，无法修复，第 5 件</div><div class="mfiles" style="margin-top:4px"><button class="btn qui sm" type="button">划伤.jpg</button></div></td></tr>
+      </tbody></table></div></div>
+  </div>
+
+  <div class="card">
+    <div class="chead"><h2>发货与收货</h2><span class="rid">1 批</span><span class="sp"></span><button class="btn pri sm" type="button" disabled>发给平台</button></div>
+    <div class="cbody flush"><div class="tw"><table>
+      <thead><tr><th class="n">发出时间</th><th>方式</th><th>承运商 / 运单号（自送时是送货人 / 电话）</th><th class="n">预计送达</th><th class="n">平台收到</th><th class="n">这一批的件数</th></tr></thead>
+      <tbody>
+        <tr><td class="n">2026-12-12 09:30</td><td>快递物流</td><td class="m">顺丰 · SF1234567890</td><td class="n">2026-12-13</td><td class="n">2026-12-13 14:05</td><td class="n">5</td></tr>
+      </tbody></table></div></div>
+    <div class="cfoot"><span class="t2">返工件做完再发一批，会多一行；平台没点「已收到」时这一格是「还没确认收到」。</span></div>
+  </div>
+
+  <div class="new" style="margin-top:16px;padding:10px 12px">
+    <b>要你定的</b>
+    <ol style="margin:6px 0 0 18px;padding:0">
+      <li>「我的订单」列表要不要改成只留摘要（订单号、状态、交期、合计），细节都进详情页？还是列表照旧，只多一个进详情的入口？</li>
+      <li>开工 / 完工 / 发给平台 / 补传扫描件 / 退单这些操作，详情页上都能做吗？还是只能在列表上做，详情页只看？</li>
+      <li>四块的顺序：基本信息 → 合同扫描件 → 零件 → 发货与收货，要不要调？</li>
+    </ol>
+  </div>
+</section>
+
 </body>
 </html>
