@@ -424,6 +424,58 @@ CREATE TABLE public.price_estimate (
     CONSTRAINT price_estimate_outcome_chk CHECK ((outcome = ANY (ARRAY['ESTIMATED'::text, 'NOT_MACHINED'::text])))
 );
 
+-- Name: qc_attachment; Type: TABLE; Schema: public; Owner: -
+
+CREATE TABLE public.qc_attachment (
+    id uuid NOT NULL,
+    supplier_order_id uuid NOT NULL,
+    supplier_org_id uuid NOT NULL,
+    source_supplier_order_part_id uuid NOT NULL,
+    supplier_order_part_id uuid,
+    category text NOT NULL,
+    storage_key text NOT NULL,
+    original_filename text NOT NULL,
+    declared_content_type text,
+    detected_type text,
+    size_bytes bigint,
+    upload_status text NOT NULL,
+    uploaded_by_ops_user_id uuid NOT NULL,
+    completed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT qc_attachment_category_chk CHECK ((category = ANY (ARRAY['REWORK'::text, 'SCRAP'::text]))),
+    CONSTRAINT qc_attachment_status_chk CHECK ((upload_status = ANY (ARRAY['PENDING'::text, 'COMPLETED'::text, 'REJECTED'::text])))
+);
+
+-- Name: qc_attachment_access_log; Type: TABLE; Schema: public; Owner: -
+
+CREATE TABLE public.qc_attachment_access_log (
+    id bigint NOT NULL,
+    attachment_id uuid NOT NULL,
+    supplier_order_id uuid NOT NULL,
+    supplier_org_id uuid NOT NULL,
+    accessor_user_id uuid NOT NULL,
+    accessor_party_type text NOT NULL,
+    accessor_org_id uuid,
+    trace_id text,
+    accessed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT qc_attachment_access_log_party_chk CHECK ((accessor_party_type = ANY (ARRAY['OPERATOR'::text, 'SUPPLIER'::text])))
+);
+
+-- Name: qc_attachment_access_log_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+
+CREATE SEQUENCE public.qc_attachment_access_log_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+-- Name: qc_attachment_access_log_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+
+ALTER SEQUENCE public.qc_attachment_access_log_id_seq OWNED BY public.qc_attachment_access_log.id;
+
 -- Name: quote; Type: TABLE; Schema: public; Owner: -
 
 CREATE TABLE public.quote (
@@ -642,6 +694,7 @@ CREATE TABLE public.supplier_order_part (
     shipped_at timestamp with time zone,
     qc_decided_at timestamp with time zone,
     supplier_shipment_id uuid,
+    qc_reason text,
     CONSTRAINT supplier_order_part_quantity_positive CHECK ((quantity >= 1)),
     CONSTRAINT supplier_order_part_status_chk CHECK ((fulfillment_status = ANY (ARRAY['PENDING'::text, 'IN_PRODUCTION'::text, 'PRODUCED'::text, 'QC_PENDING'::text, 'QC_PASSED'::text, 'SUPERSEDED'::text, 'SCRAPPED'::text, 'CANCELLED'::text]))),
     CONSTRAINT supplier_order_part_superseded_chk CHECK (((fulfillment_status <> 'SUPERSEDED'::text) OR (superseded_by IS NOT NULL))),
@@ -729,6 +782,10 @@ ALTER TABLE ONLY public.fx_rate ALTER COLUMN id SET DEFAULT nextval('public.fx_r
 -- Name: part_file_access_log id; Type: DEFAULT; Schema: public; Owner: -
 
 ALTER TABLE ONLY public.part_file_access_log ALTER COLUMN id SET DEFAULT nextval('public.part_file_access_log_id_seq'::regclass);
+
+-- Name: qc_attachment_access_log id; Type: DEFAULT; Schema: public; Owner: -
+
+ALTER TABLE ONLY public.qc_attachment_access_log ALTER COLUMN id SET DEFAULT nextval('public.qc_attachment_access_log_id_seq'::regclass);
 
 -- Name: supplier_order_contract_file_access_log id; Type: DEFAULT; Schema: public; Owner: -
 
@@ -833,6 +890,16 @@ ALTER TABLE ONLY public.part_revision
 
 ALTER TABLE ONLY public.price_estimate
     ADD CONSTRAINT price_estimate_pkey PRIMARY KEY (id);
+
+-- Name: qc_attachment_access_log qc_attachment_access_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+
+ALTER TABLE ONLY public.qc_attachment_access_log
+    ADD CONSTRAINT qc_attachment_access_log_pkey PRIMARY KEY (id);
+
+-- Name: qc_attachment qc_attachment_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+
+ALTER TABLE ONLY public.qc_attachment
+    ADD CONSTRAINT qc_attachment_pkey PRIMARY KEY (id);
 
 -- Name: quote_line quote_line_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 
@@ -1071,6 +1138,22 @@ CREATE INDEX price_estimate_line_idx ON public.price_estimate USING btree (custo
 -- Name: price_estimate_order_idx; Type: INDEX; Schema: public; Owner: -
 
 CREATE INDEX price_estimate_order_idx ON public.price_estimate USING btree (customer_order_id);
+
+-- Name: qc_attachment_access_log_attachment_idx; Type: INDEX; Schema: public; Owner: -
+
+CREATE INDEX qc_attachment_access_log_attachment_idx ON public.qc_attachment_access_log USING btree (attachment_id, accessed_at DESC);
+
+-- Name: qc_attachment_access_log_order_idx; Type: INDEX; Schema: public; Owner: -
+
+CREATE INDEX qc_attachment_access_log_order_idx ON public.qc_attachment_access_log USING btree (supplier_order_id);
+
+-- Name: qc_attachment_order_idx; Type: INDEX; Schema: public; Owner: -
+
+CREATE INDEX qc_attachment_order_idx ON public.qc_attachment USING btree (supplier_order_id);
+
+-- Name: qc_attachment_storage_key_uk; Type: INDEX; Schema: public; Owner: -
+
+CREATE UNIQUE INDEX qc_attachment_storage_key_uk ON public.qc_attachment USING btree (storage_key);
 
 -- Name: quote_customer_status_idx; Type: INDEX; Schema: public; Owner: -
 

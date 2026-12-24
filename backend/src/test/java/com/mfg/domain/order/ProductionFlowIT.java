@@ -153,7 +153,7 @@ class ProductionFlowIT {
         String line = lineId(s);
         shipAll(s);
 
-        JsonNode qc = post(opsLine(s, line) + "/qc", new QcBody(2, 2, 1), ops);
+        JsonNode qc = post(opsLine(s, line) + "/qc", qc(s, line, 2, 2, 1), ops);
         assertThat(qc.path("status").asText()).isEqualTo("IN_PRODUCTION");
         assertConserved(s, 5);
 
@@ -204,7 +204,7 @@ class ProductionFlowIT {
         String line = lineId(s);
         shipAll(s);
 
-        JsonNode qc = post(opsLine(s, line) + "/qc", new QcBody(0, 3, 0), ops);
+        JsonNode qc = post(opsLine(s, line) + "/qc", qc(s, line, 0, 3, 0), ops);
         JsonNode old = opsLineOf(qc, line);
         assertThat(old.path("status").asText()).isEqualTo("SUPERSEDED");
         assertThat(old.path("quantity").asInt()).isEqualTo(3);
@@ -273,7 +273,7 @@ class ProductionFlowIT {
         Signed s = signed("privacy", 4);
         String line = lineId(s);
         shipAll(s);
-        ok(rawPost(opsLine(s, line) + "/qc", new QcBody(1, 2, 1), ops));
+        ok(rawPost(opsLine(s, line) + "/qc", qc(s, line, 1, 2, 1), ops));
 
         ResponseEntity<String> res = exchange("/customer/orders/" + s.customerOrderId(), HttpMethod.GET, null,
                 s.customer().token());
@@ -296,9 +296,132 @@ class ProductionFlowIT {
             ok(rawPost(supplierLine(s, line) + "/produced", null, s.supplier().token()));
             ok(rawPost("/supplier/orders/" + s.supplierOrderId() + "/ship", SHIP, s.supplier().token()));
             receiveAll(s);
-            assertThat(inParallel(() -> rawPost(opsLine(s, line) + "/qc", new QcBody(1, 1, 0), ops))).isEqualTo(1);
+            QcBody judged = qc(s, line, 1, 1, 0);
+            assertThat(inParallel(() -> rawPost(opsLine(s, line) + "/qc", judged, ops))).isEqualTo(1);
             assertConserved(s, 2);
         }
+    }
+
+    // ---------- 质检原因和附件（2026-12-23） ----------
+
+    @Test
+    void reworkAndScrapNeedAReasonAndAnAttachmentOfTheirOwn() throws Exception {
+        Signed s = signed("qc-guard", 5);
+        String line = lineId(s);
+        shipAll(s);
+        String qcPath = opsLine(s, line) + "/qc";
+        String rework = uploadQcAttachment(s, line, "REWORK", "hole.pdf", PDF);
+        String scrap = uploadQcAttachment(s, line, "SCRAP", "scratch.pdf", PDF);
+
+        assertBadRequest(rawPost(qcPath, new QcBody(3, 2, 0, null, null, List.of(rework), List.of()), ops),
+                "production.qc_reason_required");
+        assertBadRequest(rawPost(qcPath, new QcBody(3, 2, 0, "  ", null, List.of(rework), List.of()), ops),
+                "production.qc_reason_required");
+        assertBadRequest(rawPost(qcPath, new QcBody(3, 2, 0, "offset", null, List.of(), List.of()), ops),
+                "production.qc_attachment_required");
+        assertBadRequest(rawPost(qcPath, new QcBody(4, 0, 1, null, "scratch", List.of(), List.of()), ops),
+                "production.qc_attachment_required");
+        // 件数是 0 的那一类不许带原因和附件
+        assertBadRequest(rawPost(qcPath, new QcBody(3, 2, 0, "offset", "scratch", List.of(rework), List.of()), ops),
+                "production.qc_record_not_allowed");
+        assertBadRequest(rawPost(qcPath, new QcBody(3, 2, 0, "offset", null, List.of(rework), List.of(scrap)), ops),
+                "production.qc_record_not_allowed");
+        // 类别不对（报废的附件拿来当返工的）
+        assertBadRequest(rawPost(qcPath, new QcBody(3, 2, 0, "offset", null, List.of(scrap), List.of()), ops),
+                "production.qc_attachment_invalid");
+        // 别的单、别的行的附件
+        Signed other = signed("qc-guard-other", 2);
+        String otherLine = lineId(other);
+        shipAll(other);
+        String foreign = uploadQcAttachment(other, otherLine, "REWORK", "other.pdf", PDF);
+        assertBadRequest(rawPost(qcPath, new QcBody(3, 2, 0, "offset", null, List.of(foreign), List.of()), ops),
+                "production.qc_attachment_invalid");
+        assertBadRequest(rawPost(qcPath, new QcBody(3, 2, 0, "offset", null, List.of(UUID.randomUUID().toString()),
+                List.of()), ops), "production.qc_attachment_invalid");
+        // 上面一个都没成功：行还在待质检，全合格照样能判
+        assertThat(opsLineOf(post(qcPath, new QcBody(5, 0, 0), ops), line).path("status").asText())
+                .isEqualTo("QC_PASSED");
+    }
+
+    @Test
+    void attachmentsMustBeAllowedFilesAndOnlyForALineAwaitingQc() throws Exception {
+        Signed s = signed("qc-upload", 2);
+        String line = lineId(s);
+        String base = opsLine(s, line) + "/qc-attachments";
+        // 还没发到平台：不能传
+        assertConflict(rawPost(base, new QcAttachmentBody("REWORK", "a.pdf", "application/pdf"), ops),
+                "production.line_not_shipped");
+        shipAll(s);
+        assertBadRequest(rawPost(base, new QcAttachmentBody("OTHER", "a.pdf", "application/pdf"), ops),
+                "production.qc_attachment_category_invalid");
+        assertBadRequest(rawPost(base, new QcAttachmentBody("REWORK", "a.exe", null), ops),
+                "production.qc_attachment_type_not_allowed");
+        JsonNode ticket = post(base, new QcAttachmentBody("REWORK", "a.pdf", "application/pdf"), ops);
+        putToUploadUrl(ticket.path("uploadUrl").asText(), "not a pdf".getBytes(StandardCharsets.US_ASCII));
+        assertBadRequest(rawPost(base + "/" + ticket.path("fileId").asText() + "/complete", null, ops),
+                "production.qc_attachment_type_not_allowed");
+        // 供应商传不了
+        assertThat(rawPost(base, new QcAttachmentBody("REWORK", "a.pdf", "application/pdf"), s.supplier().token())
+                .getStatusCode().value()).isEqualTo(403);
+    }
+
+    @Test
+    void reasonsAndAttachmentsLandOnTheSplitLinesAndTheSupplierSeesThemAudited() throws Exception {
+        Signed s = signed("qc-record", 5);
+        String line = lineId(s);
+        shipAll(s);
+        String reworkFile = uploadQcAttachment(s, line, "REWORK", "hole-1.pdf", PDF);
+        String reworkFile2 = uploadQcAttachment(s, line, "REWORK", "marked-drawing.pdf", PDF);
+        String scrapFile = uploadQcAttachment(s, line, "SCRAP", "scratch.pdf", PDF);
+
+        JsonNode qc = post(opsLine(s, line) + "/qc", new QcBody(2, 2, 1, " hole offset 0.2mm ", "surface scratch",
+                List.of(reworkFile, reworkFile2), List.of(scrapFile)), ops);
+        String reworkLine = childrenOf(qc, line).stream().filter(n -> n.path("status").asText().equals("PENDING"))
+                .findFirst().orElseThrow().path("id").asText();
+        String scrapLine = childrenOf(qc, line).stream().filter(n -> n.path("status").asText().equals("SCRAPPED"))
+                .findFirst().orElseThrow().path("id").asText();
+
+        // 合格的原行没有记录；原因写在拆出来的那一行上
+        assertThat(qcRecordOf(qc, line)).isNull();
+        JsonNode r = qcRecordOf(qc, reworkLine);
+        assertThat(r.path("category").asText()).isEqualTo("REWORK");
+        assertThat(r.path("reason").asText()).isEqualTo("hole offset 0.2mm");
+        assertThat(r.path("attachments")).hasSize(2);
+        assertThat(r.path("attachments").get(0).path("originalFilename").asText()).isEqualTo("hole-1.pdf");
+        JsonNode sr = qcRecordOf(qc, scrapLine);
+        assertThat(sr.path("category").asText()).isEqualTo("SCRAP");
+        assertThat(sr.path("reason").asText()).isEqualTo("surface scratch");
+        assertThat(sr.path("attachments").get(0).path("id").asText()).isEqualTo(scrapFile);
+
+        // 供应商看得到一样的记录
+        JsonNode mine = get("/supplier/orders/" + s.supplierOrderId(), s.supplier().token());
+        assertThat(qcRecordOf(mine, reworkLine).path("reason").asText()).isEqualTo("hole offset 0.2mm");
+        assertThat(qcRecordOf(mine, scrapLine).path("attachments")).hasSize(1);
+        assertThat(fieldNames(qcRecordOf(mine, scrapLine).path("attachments").get(0)))
+                .containsExactlyInAnyOrder("id", "originalFilename");
+
+        // 下载：本供应商、运营都能，各落审计；别家供应商 404
+        String supplierUrl = "/supplier/orders/" + s.supplierOrderId() + "/qc-attachments/" + scrapFile + "/url";
+        assertThat(get(supplierUrl, s.supplier().token()).path("url").asText()).isNotEmpty();
+        assertThat(get("/ops/supplier-orders/" + s.supplierOrderId() + "/qc-attachments/" + scrapFile + "/url", ops)
+                .path("url").asText()).isNotEmpty();
+        Supplier stranger = supplier("qc-stranger", "0.8");
+        assertThat(exchange(supplierUrl, HttpMethod.GET, null, stranger.token()).getStatusCode().value()).isEqualTo(404);
+        assertThat(jdbc.queryForObject("select count(*) from qc_attachment_access_log where attachment_id = ?::uuid"
+                + " and accessor_party_type = 'SUPPLIER'", Integer.class, scrapFile)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from qc_attachment_access_log where attachment_id = ?::uuid"
+                + " and accessor_party_type = 'OPERATOR'", Integer.class, scrapFile)).isEqualTo(1);
+
+        // 用过的附件不能再挂到下一次质检
+        ok(rawPost(supplierLine(s, reworkLine) + "/start", null, s.supplier().token()));
+        ok(rawPost(supplierLine(s, reworkLine) + "/produced", null, s.supplier().token()));
+        ok(rawPost("/supplier/orders/" + s.supplierOrderId() + "/ship", SHIP, s.supplier().token()));
+        receiveAll(s);
+        assertBadRequest(rawPost(opsLine(s, reworkLine) + "/qc", new QcBody(0, 2, 0, "again", null,
+                List.of(reworkFile), List.of()), ops), "production.qc_attachment_invalid");
+        // 报废件原厂重做：新行不带原来的原因
+        JsonNode remade = post(opsLine(s, scrapLine) + "/remake", null, ops);
+        assertThat(qcRecordOf(remade, childrenOf(remade, scrapLine).get(0).path("id").asText())).isNull();
     }
 
     // ---------- 发货（2026-11-24 拍板） ----------
@@ -327,7 +450,7 @@ class ProductionFlowIT {
         assertThat(first.path("shipments").get(0).path("lineIds").get(0).asText()).isEqualTo(line);
 
         receiveAll(s);
-        JsonNode qc = post(opsLine(s, line) + "/qc", new QcBody(2, 2, 0), ops);
+        JsonNode qc = post(opsLine(s, line) + "/qc", qc(s, line, 2, 2, 0), ops);
         String rework = childrenOf(qc, line).get(0).path("id").asText();
         ok(rawPost(supplierLine(s, rework) + "/start", null, s.supplier().token()));
         ok(rawPost(supplierLine(s, rework) + "/produced", null, s.supplier().token()));
@@ -670,7 +793,43 @@ class ProductionFlowIT {
     private record PublishBody(LocalDate supplierDueDate) {
     }
 
-    private record QcBody(int pass, int rework, int scrap) {
+    /** 有返工 / 报废时要带原因和附件（2026-12-23）；全合格时只给三个数。 */
+    private record QcBody(int pass, int rework, int scrap, String reworkReason, String scrapReason,
+                          List<String> reworkAttachmentIds, List<String> scrapAttachmentIds) {
+        QcBody(int pass, int rework, int scrap) {
+            this(pass, rework, scrap, null, null, List.of(), List.of());
+        }
+    }
+
+    private record QcAttachmentBody(String category, String filename, String contentType) {
+    }
+
+    /** 判定体：返工 / 报废件数不为 0 的那一类，各传一个附件、写一句原因。 */
+    private QcBody qc(Signed s, String line, int pass, int rework, int scrap) throws Exception {
+        List<String> reworkIds = rework > 0 ? List.of(uploadQcAttachment(s, line, "REWORK", "rework.pdf", PDF)) : List.of();
+        List<String> scrapIds = scrap > 0 ? List.of(uploadQcAttachment(s, line, "SCRAP", "scrap.pdf", PDF)) : List.of();
+        return new QcBody(pass, rework, scrap, rework > 0 ? "hole offset 0.2mm" : null,
+                scrap > 0 ? "surface scratch" : null, reworkIds, scrapIds);
+    }
+
+    /** 运营给这一行传一个质检附件（两段式），返回附件 id。 */
+    private String uploadQcAttachment(Signed s, String line, String category, String filename, byte[] bytes)
+            throws Exception {
+        String base = opsLine(s, line) + "/qc-attachments";
+        JsonNode ticket = post(base, new QcAttachmentBody(category, filename, "application/pdf"), ops);
+        putToUploadUrl(ticket.path("uploadUrl").asText(), bytes);
+        String id = ticket.path("fileId").asText();
+        ok(rawPost(base + "/" + id + "/complete", null, ops));
+        return id;
+    }
+
+    private JsonNode qcRecordOf(JsonNode orderView, String lineId) {
+        for (JsonNode r : orderView.path("qcRecords")) {
+            if (r.path("lineId").asText().equals(lineId)) {
+                return r;
+            }
+        }
+        return null;
     }
 
     private record ShipBody(String carrier, String trackingNo) {
@@ -829,6 +988,12 @@ class ProductionFlowIT {
             }
         }
         return out;
+    }
+
+    private static List<String> fieldNames(JsonNode node) {
+        List<String> names = new ArrayList<>();
+        node.propertyNames().forEach(names::add);
+        return names;
     }
 
     private JsonNode customerOrder(Signed s) throws Exception {

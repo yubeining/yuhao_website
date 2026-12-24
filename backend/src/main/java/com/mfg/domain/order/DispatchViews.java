@@ -63,7 +63,17 @@ public final class DispatchViews {
     /** 运营的生产与质检页：一张已签字的供应商订单 + 它的零件行（2026-09-20）。 */
     public record OpsProductionOrder(UUID id, UUID opsOrderId, UUID supplierOrgId, String supplierName, String status,
                                      LocalDate supplierDueDate, Instant acceptedAt, Instant signedAt,
-                                     List<OpsLine> lines, List<Shipment> shipments) {
+                                     List<OpsLine> lines, List<Shipment> shipments, List<QcRecord> qcRecords) {
+    }
+
+    /**
+     * 质检记录（2026-12-23）：返工 / 报废拆出来的那一行的原因和附件，{@code lineId} 是拆出来的行。
+     * 运营和供应商看的是同一份（供应商能看全部，不设内部备注），里面没有客户信息。
+     */
+    public record QcRecord(UUID lineId, String category, String reason, List<QcAttachmentView> attachments) {
+    }
+
+    public record QcAttachmentView(UUID id, String originalFilename) {
     }
 
     /**
@@ -108,7 +118,8 @@ public final class DispatchViews {
     public record SupplierOrderView(UUID id, UUID opsOrderId, String status, LocalDate supplierDueDate,
                                     Instant acceptedAt, Instant contractCreatedAt, Instant signedAt,
                                     Instant cancelledAt, String cancelReason, List<SupplierLine> lines,
-                                    List<Shipment> shipments, List<ContractFile> contractFiles) {
+                                    List<Shipment> shipments, List<ContractFile> contractFiles,
+                                    List<QcRecord> qcRecords) {
     }
 
     public record ContractFile(UUID id, String originalFilename, Instant completedAt) {

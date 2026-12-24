@@ -112,6 +112,10 @@ class SupplierOrderPart extends BaseEntity {
     @Column(name = "supplier_shipment_id", columnDefinition = "uuid")
     private UUID supplierShipmentId;
 
+    /** 质检原因（2026-12-23）：写在质检时拆出来的返工行 / 报废行上；合格的行、原厂重做的行都没有。 */
+    @Column(name = "qc_reason")
+    private String qcReason;
+
     protected SupplierOrderPart() {
     }
 
@@ -239,6 +243,14 @@ class SupplierOrderPart extends BaseEntity {
 
     Instant getQcDecidedAt() {
         return qcDecidedAt;
+    }
+
+    String getQcReason() {
+        return qcReason;
+    }
+
+    void recordQcReason(String reason) {
+        this.qcReason = reason;
     }
 
     UUID getSupplierShipmentId() {

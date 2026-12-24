@@ -45,11 +45,13 @@ class ProductionService {
     private final CustomerOrderPartRepository customerLines;
     private final SupplierOrderViews views;
     private final SupplierShipmentRepository shipments;
+    private final QcAttachmentRepository qcAttachments;
 
     ProductionService(OpsOrderRepository opsOrders, OpsOrderPartRepository opsParts,
                       SupplierOrderRepository supplierOrders, SupplierOrderPartRepository supplierParts,
                       CustomerOrderRepository customerOrders, CustomerOrderPartRepository customerLines,
-                      SupplierOrderViews views, SupplierShipmentRepository shipments) {
+                      SupplierOrderViews views, SupplierShipmentRepository shipments,
+                      QcAttachmentRepository qcAttachments) {
         this.opsOrders = opsOrders;
         this.opsParts = opsParts;
         this.supplierOrders = supplierOrders;
@@ -58,10 +60,15 @@ class ProductionService {
         this.customerLines = customerLines;
         this.views = views;
         this.shipments = shipments;
+        this.qcAttachments = qcAttachments;
     }
 
-    /** 质检一行的判定：三个数之和必须等于该行件数。 */
-    record QcInput(int pass, int rework, int scrap) {
+    /**
+     * 质检一行的判定：三个数之和必须等于该行件数。返工 / 报废件数不为 0 的那一类必须带原因和至少一个附件
+     * （2026-12-23）；件数是 0 的那一类不许带。
+     */
+    record QcInput(int pass, int rework, int scrap, String reworkReason, String scrapReason,
+                   List<UUID> reworkAttachmentIds, List<UUID> scrapAttachmentIds) {
     }
 
     /**
@@ -176,17 +183,31 @@ class ProductionService {
                 || input.pass() + input.rework() + input.scrap() != line.getQuantity()) {
             throw BusinessException.badRequest("production.qc_quantity_mismatch");
         }
+        String reworkReason = requireRecord(input.rework(), input.reworkReason(), input.reworkAttachmentIds());
+        String scrapReason = requireRecord(input.scrap(), input.scrapReason(), input.scrapAttachmentIds());
+        List<QcAttachment> reworkFiles = usableAttachments(so, line, QcAttachment.Category.REWORK,
+                input.reworkAttachmentIds());
+        List<QcAttachment> scrapFiles = usableAttachments(so, line, QcAttachment.Category.SCRAP,
+                input.scrapAttachmentIds());
         Instant now = Instant.now();
         List<SupplierOrderPart> created = new ArrayList<>();
+        SupplierOrderPart reworkLine = null;
+        SupplierOrderPart scrapLine = null;
         if (input.rework() > 0) {
-            created.add(SupplierOrderPart.splitFrom(line, input.rework(),
-                    SupplierOrderPart.FulfillmentStatus.PENDING, now));
+            reworkLine = SupplierOrderPart.splitFrom(line, input.rework(),
+                    SupplierOrderPart.FulfillmentStatus.PENDING, now);
+            reworkLine.recordQcReason(reworkReason);
+            created.add(reworkLine);
         }
         if (input.scrap() > 0) {
-            created.add(SupplierOrderPart.splitFrom(line, input.scrap(),
-                    SupplierOrderPart.FulfillmentStatus.SCRAPPED, now));
+            scrapLine = SupplierOrderPart.splitFrom(line, input.scrap(),
+                    SupplierOrderPart.FulfillmentStatus.SCRAPPED, now);
+            scrapLine.recordQcReason(scrapReason);
+            created.add(scrapLine);
         }
         supplierParts.saveAllAndFlush(created);
+        attach(reworkFiles, reworkLine);
+        attach(scrapFiles, scrapLine);
         if (input.pass() > 0) {
             line.qcPassed(input.pass(), now);
         } else {
@@ -358,6 +379,47 @@ class ProductionService {
             throw BusinessException.conflict("production.order_not_signed");
         }
         return so;
+    }
+
+    /** 件数不为 0：原因（去掉首尾空白）和附件都要有；件数是 0：两样都不许带。返回去掉空白的原因。 */
+    private static String requireRecord(int count, String reason, List<UUID> attachmentIds) {
+        String trimmed = reason == null ? "" : reason.strip();
+        boolean hasFiles = attachmentIds != null && !attachmentIds.isEmpty();
+        if (count == 0) {
+            if (!trimmed.isEmpty() || hasFiles) {
+                throw BusinessException.badRequest("production.qc_record_not_allowed");
+            }
+            return null;
+        }
+        if (trimmed.isEmpty()) {
+            throw BusinessException.badRequest("production.qc_reason_required");
+        }
+        if (!hasFiles) {
+            throw BusinessException.badRequest("production.qc_attachment_required");
+        }
+        return trimmed;
+    }
+
+    /** 每个附件都得是这一行传的、这一类的、传完了、还没挂到别的判定上；有一个不对整次判定都不成。 */
+    private List<QcAttachment> usableAttachments(SupplierOrder so, SupplierOrderPart line,
+                                                 QcAttachment.Category category, List<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> wanted = Set.copyOf(ids);
+        List<QcAttachment> found = qcAttachments.findByIdInAndSupplierOrderId(wanted, so.getId());
+        if (found.size() != wanted.size() || !found.stream().allMatch(a -> a.usableFor(line.getId(), category))) {
+            throw BusinessException.badRequest("production.qc_attachment_invalid");
+        }
+        return found;
+    }
+
+    private void attach(List<QcAttachment> files, SupplierOrderPart splitLine) {
+        if (files.isEmpty()) {
+            return;
+        }
+        files.forEach(a -> a.attachTo(splitLine.getId()));
+        qcAttachments.saveAllAndFlush(files);
     }
 
     private SupplierOrderPart requireLine(SupplierOrder so, UUID lineId) {

@@ -21,13 +21,14 @@ import { fmtDateTime, M, X } from '../../lib/format'
 import { FilePreviewModal, previewKindOf, type PreviewKind } from '../../components/FilePreviewModal'
 import {
     listSupplierOrders, producedSupplierLine, shipSupplierOrder, startSupplierLine,
-    supplierOrderFilePreviewUrl, supplierOrderFileUrl, supplierOrderPrices, uploadSupplierContractFile,
+    supplierOrderFilePreviewUrl, supplierOrderFileUrl, supplierOrderPrices, supplierQcAttachmentUrl, uploadSupplierContractFile,
     withdrawSupplierOrder,
     type OrderPrice, type ShipMethod, type SupplierOrderView,
 } from '../../services'
 import { cancelReason, inTransitLineIds, linePill, shipmentText, shortId, supplierOrderSt } from '../ops/dispatchStatus'
 import { DatePicker, localTodayISO } from '../../components/DatePicker'
 import { useConfirm } from '../../components/ConfirmDialog'
+import { QcRecordView } from '../../components/QcRecordView'
 import { Modal } from '../../components/Modal'
 import { Field, Input } from '../../components/form'
 
@@ -124,6 +125,13 @@ export function SupplierOrdersPage() {
             .catch((e) => setErr(errorText(t, e)))
     }
 
+    /** 质检附件（2026-12-23：供应商能看全部、能下载） */
+    const downloadQc = (orderId: string, attachmentId: string) => {
+        supplierQcAttachmentUrl(orderId, attachmentId)
+            .then((u) => window.location.assign(u.url))
+            .catch((e) => setErr(errorText(t, e)))
+    }
+
     const download = (orderId: string, lineId: string, fileId: string) => {
         supplierOrderFileUrl(orderId, lineId, fileId)
             .then((u) => window.location.assign(u.url))
@@ -191,7 +199,7 @@ export function SupplierOrdersPage() {
                             {/* stack：窄屏下每行变成一张竖排卡片（td 前面显示 data-label），桌面端不变 */}
                             <TableWrap className="stack">
                                 <thead>
-                                    <tr><th>{t.customer.orderDetail.colCode}</th><th>{t.common.table.name}</th><th>{t.supplier.hallDetail.colMaterialSurface}</th><th className="n">{t.customer.quotes.colQty}</th><th className="n">{t.supplier.hallDetail.colUnitPrice}</th><th className="n">{t.supplier.hallDetail.colSubtotal}</th><th>{t.supplier.hallDetail.colDrawing}</th><th>{t.customer.orderDetail.colProgress}</th></tr>
+                                    <tr><th>{t.customer.orderDetail.colCode}</th><th>{t.common.table.name}</th><th>{t.supplier.hallDetail.colMaterialSurface}</th><th className="n">{t.customer.quotes.colQty}</th><th className="n">{t.supplier.hallDetail.colUnitPrice}</th><th className="n">{t.supplier.hallDetail.colSubtotal}</th><th>{t.supplier.hallDetail.colDrawing}</th><th>{t.customer.orderDetail.colProgress}</th><th>{t.qc.colRecord}</th></tr>
                                 </thead>
                                 <tbody>
                                     {o.lines.map((l) => (
@@ -229,6 +237,12 @@ export function SupplierOrdersPage() {
                                                     <div><button className="btn qui sm" type="button" disabled={busy}
                                                         onClick={async () => { if (await askConfirm(t.supplier.orders.producedConfirm)) act(() => producedSupplierLine(o.id, l.id)) }}>{t.supplier.orders.produced}</button></div>
                                                 )}
+                                            </td>
+                                            <td data-label={t.qc.colRecord}>
+                                                {(() => {
+                                                    const r = o.qcRecords.find((x) => x.lineId === l.id)
+                                                    return r ? <QcRecordView record={r} onDownload={(id) => downloadQc(o.id, id)} /> : X
+                                                })()}
                                             </td>
                                         </tr>
                                     ))}

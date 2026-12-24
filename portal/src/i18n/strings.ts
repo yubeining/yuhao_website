@@ -482,6 +482,13 @@ export interface Strings {
         colReason: string; colAcceptedAt: string; colCancelledAt: string
     }
     /** 发货（2026-11-24）：运营发给客户、随货文件、客户确认收货、供应商发给平台的承运商 / 运单号 */
+    /** 质检原因和附件（2026-12-23），运营判定和运营 / 供应商看记录共用 */
+    qc: {
+        reworkReason: string; reworkFiles: string; scrapReason: string; scrapFiles: string
+        upload: string; remove: (name: string) => string
+        rework: (reason: string) => string; scrap: (reason: string) => string
+        needReason: string; needFiles: string; colRecord: string
+    }
     shipping: {
         title: string; carrier: string; trackingNo: string; shippedAt: string; receivedAt: string
         shipBtn: string; shipModalTitle: string; shipSubmit: string; needBoth: string; shipped: string
@@ -1019,6 +1026,12 @@ export const STRINGS: Record<Lang, Strings> = {
         revokeSupplier: '收回供应商', ship: '发货', cancelHistory: '取消记录',
         colReason: '原因', colAcceptedAt: '接单', colCancelledAt: '取消',
     },
+    qc: {
+        reworkReason: '返工原因', reworkFiles: '返工附件', scrapReason: '报废原因', scrapFiles: '报废附件',
+        upload: '上传', remove: (name) => `移除 ${name}`,
+        rework: (reason) => `返工：${reason}`, scrap: (reason) => `报废：${reason}`,
+        needReason: '有返工或报废时要写原因', needFiles: '有返工或报废时至少传一个附件', colRecord: '质检记录',
+    },
     shipping: {
         title: '发货', carrier: '承运商', trackingNo: '运单号', shippedAt: '发货时间', receivedAt: '确认收货',
         shipBtn: '发货给客户', shipModalTitle: '发货给客户', shipSubmit: '确认发货',
@@ -1146,6 +1159,15 @@ export const STRINGS: Record<Lang, Strings> = {
             'dispatch.contract_file_not_found': '文件不存在',
             'dispatch.contract_file_not_pending': '这个文件已经处理过了',
             'dispatch.contract_file_object_missing': '文件没有传上去，请重新上传',
+            'production.qc_reason_required': '有返工或报废时要写原因',
+            'production.qc_attachment_required': '有返工或报废时至少传一个附件',
+            'production.qc_record_not_allowed': '件数是 0 的那一类不用写原因、传附件',
+            'production.qc_attachment_invalid': '附件不对，请重新上传',
+            'production.qc_attachment_type_not_allowed': '文件类型不支持，或文件内容和扩展名对不上',
+            'production.qc_attachment_category_invalid': '附件类别不对',
+            'production.qc_attachment_not_found': '文件不存在',
+            'production.qc_attachment_not_pending': '这个文件已经处理过了',
+            'production.qc_attachment_object_missing': '文件没有传上去，请重新上传',
             'common.conflict': '数据刚被别人改过，请刷新后重试',
             'common.upload_failed': '文件上传失败，请重试',
             'common.validation_failed': '填写的内容不完整或格式不对',
@@ -1684,6 +1706,13 @@ export const STRINGS: Record<Lang, Strings> = {
         revokeSupplier: 'Revoke supplier', ship: 'Ship', cancelHistory: 'Cancellation history',
         colReason: 'Reason', colAcceptedAt: 'Accepted', colCancelledAt: 'Cancelled',
     },
+    qc: {
+        reworkReason: 'Rework reason', reworkFiles: 'Rework attachments', scrapReason: 'Scrap reason',
+        scrapFiles: 'Scrap attachments', upload: 'Upload', remove: (name) => `Remove ${name}`,
+        rework: (reason) => `Rework: ${reason}`, scrap: (reason) => `Scrap: ${reason}`,
+        needReason: 'Enter a reason for rework or scrap', needFiles: 'Attach at least one file for rework or scrap',
+        colRecord: 'QC record',
+    },
     shipping: {
         title: 'Shipping', carrier: 'Carrier', trackingNo: 'Tracking number', shippedAt: 'Shipped', receivedAt: 'Received',
         shipBtn: 'Ship to customer', shipModalTitle: 'Ship to customer', shipSubmit: 'Confirm shipment',
@@ -1802,6 +1831,15 @@ export const STRINGS: Record<Lang, Strings> = {
             'dispatch.contract_file_not_found': 'File not found',
             'dispatch.contract_file_not_pending': 'This file has already been processed',
             'dispatch.contract_file_object_missing': 'The file did not upload. Please try again.',
+            'production.qc_reason_required': 'Enter a reason for rework or scrap',
+            'production.qc_attachment_required': 'Attach at least one file for rework or scrap',
+            'production.qc_record_not_allowed': 'No reason or attachment is needed when the count is 0',
+            'production.qc_attachment_invalid': 'An attachment is not valid. Please upload it again.',
+            'production.qc_attachment_type_not_allowed': 'File type not supported, or the content does not match the extension',
+            'production.qc_attachment_category_invalid': 'Invalid attachment category',
+            'production.qc_attachment_not_found': 'File not found',
+            'production.qc_attachment_not_pending': 'This file has already been processed',
+            'production.qc_attachment_object_missing': 'The file did not upload. Please try again.',
             'common.conflict': 'This was just changed by someone else. Refresh and try again',
             'common.upload_failed': 'Upload failed. Please try again',
             'common.validation_failed': 'Some fields are missing or invalid',

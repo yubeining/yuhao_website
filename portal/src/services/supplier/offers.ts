@@ -59,6 +59,21 @@ export interface SupplierOrderView {
     shipments: SupplierShipmentView[]
     /** 合同扫描件：只有文件名和上传时间，供应商不能下载（2026-12-23） */
     contractFiles: SupplierContractFile[]
+    /** 返工 / 报废拆出来那一行的原因和附件（2026-12-23：供应商能看全部、能下载） */
+    qcRecords: QcRecord[]
+}
+
+/** 质检记录：lineId 是拆出来的那一行。运营和供应商看的是同一份。 */
+export interface QcRecord {
+    lineId: string
+    category: 'REWORK' | 'SCRAP'
+    reason: string
+    attachments: QcAttachmentView[]
+}
+
+export interface QcAttachmentView {
+    id: string
+    originalFilename: string
 }
 
 export interface SupplierContractFile {
@@ -182,4 +197,9 @@ export function supplierOfferPrices(opsOrderIds: string[]): Promise<OfferPrice[]
 
 export function supplierOrderPrices(): Promise<OrderPrice[]> {
     return http.get<OrderPrice[]>('/supplier/order-prices')
+}
+
+/** 质检附件下载地址：每签发一次后端落一行审计。 */
+export function supplierQcAttachmentUrl(id: string, attachmentId: string): Promise<ViewUrl> {
+    return http.get<ViewUrl>(`/supplier/orders/${id}/qc-attachments/${attachmentId}/url`)
 }

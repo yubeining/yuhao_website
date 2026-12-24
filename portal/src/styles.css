@@ -933,3 +933,12 @@ tr.grp td{background:var(--panel-2);font-size:12.5px;padding-top:6px;padding-bot
 .addrpick .a3{font-size:12.5px;color:var(--muted);}
 /* 智能粘贴的输入框 */
 textarea.inp{resize:vertical;min-height:72px;line-height:1.5;}
+
+/* ═══════════════════════════════ 质检原因和附件（2026-12-23）
+   ★ 判定时：返工 / 报废件数不为 0 才出现对应一组（图 5）；判完：拆出来的行下面显示原因和附件（图 6）。 */
+.qc-form{display:grid;grid-template-columns:auto minmax(220px,1fr);gap:8px 12px;align-items:start;
+  margin-top:8px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r2);}
+.qc-k{font-size:12.5px;color:var(--muted);padding-top:6px;white-space:nowrap;}
+.qc-k i{font-style:normal;color:var(--bad);margin-left:2px;}
+.qc-record{margin-top:6px;font-size:13px;min-width:220px;}
+.qc-record-files{display:flex;flex-wrap:wrap;gap:2px;margin-top:2px;}
