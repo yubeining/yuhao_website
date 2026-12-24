@@ -1,8 +1,8 @@
 /**
  * 我的订单 —— 接下的单（含已取消的）、价格（接单时锁定）、看图、退单（2026-09-18 拍板）。
  *
- * ★ 合同（2026-09-20）：平台建好合同后这里出现「签字」按钮。本轮没有 PDF、没有条款正文，签的就是页面上这些内容。
- * ★ **接单后 7 天内要签字**，到点没签系统自动取消、单子回平台重派。页面上写明期限。
+ * ★ 合同（2026-12-23 改）：平台建好合同后，纸质合同线下签，这里上传扫描件 —— 第一个传上来就算签，之后还能补传。
+ *   只看得到文件名和上传时间，不能下载、不能删。原来的「签字确认」按钮和 7 天签字期限都去掉了。
  * ★ 签字前可以退单；签完锁定，退不了也改不了。
  * ★ 价格是接单那一刻按你的折率锁定的，之后平台改折率不影响。
  * ★ 生产（2026-09-20）：签完字之后每一行有「开工」「完工」两个动作 —— **只报这两个，不报件数**。
@@ -20,8 +20,9 @@ import { useI18n } from '../../i18n/I18nProvider'
 import { fmtDateTime, M, X } from '../../lib/format'
 import { FilePreviewModal, previewKindOf, type PreviewKind } from '../../components/FilePreviewModal'
 import {
-    listSupplierOrders, producedSupplierLine, shipSupplierOrder, signSupplierOrder, startSupplierLine,
-    supplierOrderFilePreviewUrl, supplierOrderFileUrl, supplierOrderPrices, withdrawSupplierOrder,
+    listSupplierOrders, producedSupplierLine, shipSupplierOrder, startSupplierLine,
+    supplierOrderFilePreviewUrl, supplierOrderFileUrl, supplierOrderPrices, uploadSupplierContractFile,
+    withdrawSupplierOrder,
     type OrderPrice, type ShipMethod, type SupplierOrderView,
 } from '../../services'
 import { cancelReason, inTransitLineIds, linePill, shipmentText, shortId, supplierOrderSt } from '../ops/dispatchStatus'
@@ -67,11 +68,11 @@ export function SupplierOrdersPage() {
 
     useEffect(() => { void load(page) }, [load, page])
 
-    const sign = async (o: SupplierOrderView) => {
-        if (!(await askConfirm(t.supplier.orders.waitingSignConfirm(
-            // 价格没取到就显示占位符 —— 以前回落成 ¥ 0.00，在一个不可撤销的签字确认里是个假数字
-            prices[o.id]?.total != null ? M(prices[o.id]!.total) : X, o.supplierDueDate)))) return
-        act(() => signSupplierOrder(o.id))
+    const uploadScan = (orderId: string, input: HTMLInputElement) => {
+        const file = input.files?.[0]
+        input.value = ''
+        if (!file) return
+        act(() => uploadSupplierContractFile(orderId, file))
     }
 
     const withdraw = async (o: SupplierOrderView) => {
@@ -79,7 +80,7 @@ export function SupplierOrdersPage() {
         act(() => withdrawSupplierOrder(o.id))
     }
 
-    /** 签字 / 退单 / 开工 / 完工 / 发货：调完接口重新加载当前页。 */
+    /** 传扫描件 / 退单 / 开工 / 完工 / 发货：调完接口重新加载当前页。 */
     const act = (fn: () => Promise<unknown>) => run(async () => {
         await fn()
         await load(page)
@@ -153,14 +154,28 @@ export function SupplierOrdersPage() {
                                 <Fld k={t.supplier.orders.fldDue} v={o.supplierDueDate} mono />
                                 <Fld k={t.supplier.orders.fldTotal} v={p ? `¥ ${M(p.total)}` : X} mono />
                                 <Fld k={t.supplier.orders.fldAccepted} v={fmtDateTime(new Date(o.acceptedAt))} mono />
-                                {/* 签过字就显示签字时间（开工、发出、合格之后也一样）；
-                                    签字期限只对还没签的两个状态有意义 —— 对已开工的单显示一个早已过去的期限，会被读成"我漏了什么" */}
+                                {/* 签过字就显示签字时间（开工、发出、合格之后也一样） */}
                                 {o.status !== 'CANCELLED' && o.signedAt && (
                                     <Fld k={t.supplier.orders.fldSigned} v={fmtDateTime(new Date(o.signedAt))} mono />
                                 )}
-                                {(o.status === 'ACCEPTED' || o.status === 'CONTRACT_PENDING') && (
-                                    <Fld k={t.supplier.orders.fldSignDeadline}
-                                        v={t.supplier.orders.signDeadlineNote(fmtDateTime(new Date(o.signByDeadline)))} mono />
+                                {/* 建了合同之后、没取消：能传扫描件，签了之后还能补传 */}
+                                {o.status !== 'ACCEPTED' && o.status !== 'CANCELLED' && (
+                                    <Fld k={t.supplier.orders.fldScan} v={
+                                        <>
+                                            {o.contractFiles.length
+                                                ? o.contractFiles.map((f) => (
+                                                    <div key={f.id} className="m">{f.originalFilename} · {fmtDateTime(new Date(f.completedAt))}</div>
+                                                ))
+                                                : <div>{t.supplier.orders.scanEmpty}</div>}
+                                            {/* 每张卡片自己一个文件框，点按钮（label）直接选文件 */}
+                                            <label className={o.contractFiles.length ? 'btn sm' : 'btn pri sm'}
+                                                style={{ marginTop: 6, pointerEvents: busy ? 'none' : undefined, opacity: busy ? 0.6 : undefined }}>
+                                                {o.contractFiles.length ? t.supplier.orders.scanMore : t.supplier.orders.scanUpload}
+                                                <input type="file" style={{ display: 'none' }} disabled={busy}
+                                                    onChange={(e) => uploadScan(o.id, e.target)} />
+                                            </label>
+                                        </>
+                                    } />
                                 )}
                                 {o.shipments.length > 0 && (
                                     <Fld k={t.shipping.batches} v={o.shipments.map((b) => (
@@ -228,13 +243,7 @@ export function SupplierOrdersPage() {
                         )}
                         {o.status === 'CONTRACT_PENDING' && (
                             <CardFoot
-                                left={<span className="t2">{t.supplier.orders.signNote}</span>}
-                                right={
-                                    <>
-                                        <button className="btn" type="button" disabled={busy} onClick={() => withdraw(o)}>{t.supplier.orders.withdraw}</button>
-                                        <button className="btn pri" type="button" disabled={busy} onClick={() => sign(o)}>{t.supplier.orders.signConfirm}</button>
-                                    </>
-                                }
+                                right={<button className="btn" type="button" disabled={busy} onClick={() => withdraw(o)}>{t.supplier.orders.withdraw}</button>}
                             />
                         )}
                         {inFlow && o.status !== 'FULFILLED' && (

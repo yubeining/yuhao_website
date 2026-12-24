@@ -49,11 +49,15 @@ public final class DispatchViews {
                            Instant respondedAt) {
     }
 
-    /** {@code signByDeadline}：接单时间 + 7 天，到点没签字系统自动取消（2026-09-20 拍板）。 */
+    /** {@code contractFiles}：有效的合同扫描件（传完、没删），按上传先后（2026-12-23）。 */
     public record OpsSupplierOrder(UUID id, UUID supplierOrgId, String supplierName, String status,
                                    LocalDate supplierDueDate, Instant acceptedAt, Instant contractCreatedAt,
-                                   Instant signedAt, Instant signByDeadline, Instant cancelledAt,
-                                   String cancelReason) {
+                                   Instant signedAt, Instant cancelledAt, String cancelReason,
+                                   List<OpsContractFile> contractFiles) {
+    }
+
+    /** 运营看的合同扫描件：文件名、上传方（{@code OPS} / {@code SUPPLIER}）、上传时间。存储 key 和上传人不对外。 */
+    public record OpsContractFile(UUID id, String originalFilename, String uploadedBy, Instant completedAt) {
     }
 
     /** 运营的生产与质检页：一张已签字的供应商订单 + 它的零件行（2026-09-20）。 */
@@ -100,11 +104,14 @@ public final class DispatchViews {
                                String surfaceTreatment, List<FileView> files, String status, UUID replacesPartId) {
     }
 
-    /** {@code signByDeadline}：接单时间 + 7 天，到点没签字系统自动取消（2026-09-20 拍板）。 */
+    /** {@code contractFiles}：有效的合同扫描件，供应商只看得到文件名和上传时间、不能下载（2026-12-23）。 */
     public record SupplierOrderView(UUID id, UUID opsOrderId, String status, LocalDate supplierDueDate,
                                     Instant acceptedAt, Instant contractCreatedAt, Instant signedAt,
-                                    Instant signByDeadline, Instant cancelledAt, String cancelReason,
-                                    List<SupplierLine> lines, List<Shipment> shipments) {
+                                    Instant cancelledAt, String cancelReason, List<SupplierLine> lines,
+                                    List<Shipment> shipments, List<ContractFile> contractFiles) {
+    }
+
+    public record ContractFile(UUID id, String originalFilename, Instant completedAt) {
     }
 
     public record Declined(UUID id, String status) {

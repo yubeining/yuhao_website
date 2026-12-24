@@ -36,7 +36,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -47,12 +46,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doAnswer;
 
 /**
- * 合同：运营建合同 → 供应商签字锁定；7 天不签自动回待派（2026-09-20 需求方拍板，设计文档 12 §4）。
+ * 合同：运营建合同 → 线下签 → 运营或供应商上传扫描件，第一个传完的文件就算签（2026-12-23 需求方拍板，
+ * 取代 2026-09-20 的「供应商在系统里点签字」和「接单 7 天不签自动取消」）。
  *
  * <p>钉死的规则：
  * <ul>
- *   <li>本轮只做交互和签字，不生成 PDF、不写条款正文；合同页只展示系统里已有的数据。</li>
- *   <li>超时 <b>7 天，从供应商接单那一刻算起</b>（不是从建合同算）。到点没签 → 供应商订单取消、生产订单回组装中。</li>
+ *   <li>建了合同之后才能传；单子没取消就能传，签了之后还能补传。</li>
+ *   <li>只有运营能下载（每次先校验再落审计）、能删除；供应商只看得到文件名和上传时间。</li>
+ *   <li>删到一个不剩、而且还没有零件开工：回到待签字；开工之后删光，状态不变。</li>
  *   <li>签字前双方都能退（供应商退单 / 运营收回）；签字之后锁定，退不了也改不了。</li>
  * </ul>
  */
@@ -90,9 +91,6 @@ class ContractFlowIT {
     private PasswordEncoder passwordEncoder;
 
     @Autowired
-    private SignTimeoutJob signTimeout;
-
-    @Autowired
     private PlatformTransactionManager txManager;
 
     @MockitoSpyBean
@@ -116,35 +114,191 @@ class ContractFlowIT {
     }
 
     @Test
-    void theOperatorCreatesAContractAndTheSupplierSignsIt() throws Exception {
-        Accepted a = accepted("sign");
+    void anOperatorUploadedScanSignsTheOrderAndLocksIt() throws Exception {
+        Accepted a = accepted("ops-scan");
 
         JsonNode pending = post("/ops/supplier-orders/" + a.supplierOrderId() + "/contract", null, ops);
         assertThat(pending.path("status").asText()).isEqualTo("CONTRACT_PENDING");
         assertThat(pending.path("contractCreatedAt").asText()).isNotEmpty();
+        assertThat(pending.has("signByDeadline")).isFalse();
+        assertThat(pending.path("contractFiles")).isEmpty();
 
-        JsonNode mine = get("/supplier/orders/" + a.supplierOrderId(), a.supplier().token());
-        assertThat(mine.path("status").asText()).isEqualTo("CONTRACT_PENDING");
-        // 签字期限 = 接单时间 + 7 天（2026-09-20 拍板从接单算，不是从建合同算）
-        assertThat(Instant.parse(mine.path("signByDeadline").asText()))
-                .isEqualTo(Instant.parse(mine.path("acceptedAt").asText()).plus(Duration.ofDays(7)));
-        assertThat(mine.path("lines")).hasSize(1);
+        JsonNode file = uploadScan(opsScanPath(a), "contract-p1.pdf", PDF, ops);
+        assertThat(file.path("originalFilename").asText()).isEqualTo("contract-p1.pdf");
 
-        JsonNode signed = post("/supplier/orders/" + a.supplierOrderId() + "/sign", null, a.supplier().token());
-        assertThat(signed.path("status").asText()).isEqualTo("CONTRACTED");
-        assertThat(signed.path("signedAt").asText()).isNotEmpty();
-        assertThat(get("/ops/ops-orders/" + a.opsOrderId(), ops).path("supplierOrders").get(0).path("status").asText())
-                .isEqualTo("CONTRACTED");
+        JsonNode so = opsSupplierOrder(a);
+        assertThat(so.path("status").asText()).isEqualTo("CONTRACTED");
+        assertThat(Instant.parse(so.path("signedAt").asText())).isEqualTo(Instant.parse(file.path("completedAt").asText()));
+        assertThat(so.path("contractFiles")).hasSize(1);
+        assertThat(so.path("contractFiles").get(0).path("uploadedBy").asText()).isEqualTo("OPS");
+        assertThat(so.path("contractFiles").get(0).path("originalFilename").asText()).isEqualTo("contract-p1.pdf");
 
-        // 签了就锁定：不能再签、不能退、运营也收不回
-        assertConflict(rawPost("/supplier/orders/" + a.supplierOrderId() + "/sign", null, a.supplier().token()),
-                "dispatch.supplier_order_not_pending");
+        // 签了就锁定：不能退、运营也收不回、合同作废不了
         assertConflict(rawPost("/supplier/orders/" + a.supplierOrderId() + "/withdraw", null, a.supplier().token()),
                 "dispatch.contract_signed");
         assertConflict(rawPost("/ops/ops-orders/" + a.opsOrderId() + "/revoke-supplier", null, ops),
                 "dispatch.contract_signed");
         assertConflict(exchange("/ops/supplier-orders/" + a.supplierOrderId() + "/contract", HttpMethod.DELETE, null, ops),
                 "dispatch.contract_signed");
+        // 系统里点签字的入口已经去掉
+        assertThat(rawPost("/supplier/orders/" + a.supplierOrderId() + "/sign", null, a.supplier().token())
+                .getStatusCode().value()).isNotEqualTo(200);
+    }
+
+    @Test
+    void aSupplierUploadedScanSignsTooAndTheSupplierSeesOnlyNameAndTime() throws Exception {
+        Accepted a = contracted("supplier-scan");
+
+        JsonNode file = uploadScan(supplierScanPath(a), "signed.pdf", PDF, a.supplier().token());
+
+        JsonNode mine = get("/supplier/orders/" + a.supplierOrderId(), a.supplier().token());
+        assertThat(mine.path("status").asText()).isEqualTo("CONTRACTED");
+        assertThat(mine.has("signByDeadline")).isFalse();
+        JsonNode seen = mine.path("contractFiles").get(0);
+        assertThat(seen.path("id").asText()).isEqualTo(file.path("id").asText());
+        assertThat(seen.path("originalFilename").asText()).isEqualTo("signed.pdf");
+        assertThat(seen.path("completedAt").asText()).isNotEmpty();
+        // 白名单：供应商看不到上传方、大小、存储位置、下载地址
+        assertThat(fieldNames(seen)).containsExactlyInAnyOrder("id", "originalFilename", "completedAt");
+
+        assertThat(opsSupplierOrder(a).path("contractFiles").get(0).path("uploadedBy").asText()).isEqualTo("SUPPLIER");
+    }
+
+    @Test
+    void aFileWhoseContentIsNotAnAllowedTypeDoesNotSign() throws Exception {
+        Accepted a = contracted("bad-type");
+
+        assertBadRequest(rawPost(opsScanPath(a), new UploadBody("contract.exe", null), ops),
+                "dispatch.contract_file_type_not_allowed");
+
+        // 扩展名是 pdf，内容不是
+        JsonNode ticket = post(opsScanPath(a), new UploadBody("contract.pdf", "application/pdf"), ops);
+        putToUploadUrl(ticket.path("uploadUrl").asText(), "just some text".getBytes(StandardCharsets.US_ASCII));
+        assertBadRequest(rawPost(opsScanPath(a) + "/" + ticket.path("fileId").asText() + "/complete", null, ops),
+                "dispatch.contract_file_type_not_allowed");
+
+        JsonNode so = opsSupplierOrder(a);
+        assertThat(so.path("status").asText()).isEqualTo("CONTRACT_PENDING");
+        assertThat(so.path("contractFiles")).isEmpty();
+    }
+
+    @Test
+    void scansNeedAContractAnOpenOrderAndTheOwnSupplier() throws Exception {
+        Accepted a = accepted("guards");
+        Supplier other = supplier("other", "0.8");
+
+        // 还没建合同
+        assertConflict(rawPost(opsScanPath(a), new UploadBody("c.pdf", "application/pdf"), ops),
+                "dispatch.contract_missing");
+        assertConflict(rawPost(supplierScanPath(a), new UploadBody("c.pdf", "application/pdf"), a.supplier().token()),
+                "dispatch.contract_missing");
+
+        ok(rawPost("/ops/supplier-orders/" + a.supplierOrderId() + "/contract", null, ops));
+        assertConflict(rawPost("/ops/supplier-orders/" + a.supplierOrderId() + "/contract", null, ops),
+                "dispatch.contract_exists");
+        // 别家的单：404
+        assertThat(rawPost(supplierScanPath(a), new UploadBody("c.pdf", "application/pdf"), other.token())
+                .getStatusCode().value()).isEqualTo(404);
+        assertThat(rawPost("/ops/supplier-orders/" + UUID.randomUUID() + "/contract-files",
+                new UploadBody("c.pdf", "application/pdf"), ops).getStatusCode().value()).isEqualTo(404);
+        assertThat(rawPost("/ops/supplier-orders/" + a.supplierOrderId() + "/contract", null, a.supplier().token())
+                .getStatusCode().value()).isEqualTo(403);
+
+        // 别家供应商拿不到这张单的文件去 complete
+        JsonNode ticket = post(supplierScanPath(a), new UploadBody("c.pdf", "application/pdf"), a.supplier().token());
+        putToUploadUrl(ticket.path("uploadUrl").asText(), PDF);
+        assertThat(rawPost(supplierScanPath(a) + "/" + ticket.path("fileId").asText() + "/complete", null,
+                other.token()).getStatusCode().value()).isEqualTo(404);
+        assertThat(opsSupplierOrder(a).path("status").asText()).isEqualTo("CONTRACT_PENDING");
+
+        // 取消了的单不能传
+        Accepted c = contracted("cancelled");
+        ok(rawPost("/supplier/orders/" + c.supplierOrderId() + "/withdraw", null, c.supplier().token()));
+        assertConflict(rawPost(opsScanPath(c), new UploadBody("c.pdf", "application/pdf"), ops),
+                "dispatch.supplier_order_not_active");
+    }
+
+    @Test
+    void onlyOperatorsDownloadAndEveryDownloadIsAudited() throws Exception {
+        Accepted a = contracted("download");
+        String fileId = uploadScan(supplierScanPath(a), "signed.pdf", PDF, a.supplier().token()).path("id").asText();
+        String urlPath = opsScanPath(a) + "/" + fileId + "/url";
+
+        assertThat(exchange(urlPath, HttpMethod.GET, null, a.supplier().token()).getStatusCode().value())
+                .isEqualTo(403);
+
+        JsonNode first = get(urlPath, ops);
+        assertThat(first.path("url").asText()).isNotEmpty();
+        get(urlPath, ops);
+        assertThat(jdbc.queryForObject("select count(*) from supplier_order_contract_file_access_log"
+                + " where file_id = ?::uuid and accessor_party_type = 'OPERATOR'", Integer.class, fileId))
+                .isEqualTo(2);
+
+        // 别的单的 id 拼进路径：404，不留审计
+        Accepted b = contracted("download-other");
+        assertThat(exchange(opsScanPath(b) + "/" + fileId + "/url", HttpMethod.GET, null, ops)
+                .getStatusCode().value()).isEqualTo(404);
+        assertThat(jdbc.queryForObject("select count(*) from supplier_order_contract_file_access_log"
+                + " where file_id = ?::uuid", Integer.class, fileId)).isEqualTo(2);
+    }
+
+    @Test
+    void aSecondScanKeepsTheSigningTimeAndDeletingAllOfThemGoesBackToPending() throws Exception {
+        Accepted a = contracted("delete-all");
+        String first = uploadScan(opsScanPath(a), "p1.pdf", PDF, ops).path("id").asText();
+        Instant signedAt = Instant.parse(opsSupplierOrder(a).path("signedAt").asText());
+        String second = uploadScan(supplierScanPath(a), "p2.pdf", PDF, a.supplier().token()).path("id").asText();
+
+        JsonNode both = opsSupplierOrder(a);
+        assertThat(Instant.parse(both.path("signedAt").asText())).isEqualTo(signedAt);
+        assertThat(both.path("contractFiles")).hasSize(2);
+
+        // 供应商删不了
+        assertThat(exchange(opsScanPath(a) + "/" + first, HttpMethod.DELETE, null, a.supplier().token())
+                .getStatusCode().value()).isEqualTo(403);
+
+        ok(exchange(opsScanPath(a) + "/" + first, HttpMethod.DELETE, null, ops));
+        JsonNode one = opsSupplierOrder(a);
+        assertThat(one.path("status").asText()).isEqualTo("CONTRACTED");
+        assertThat(one.path("contractFiles")).hasSize(1);
+        assertThat(exchange(opsScanPath(a) + "/" + first + "/url", HttpMethod.GET, null, ops)
+                .getStatusCode().value()).isEqualTo(404);
+
+        ok(exchange(opsScanPath(a) + "/" + second, HttpMethod.DELETE, null, ops));
+        JsonNode none = opsSupplierOrder(a);
+        assertThat(none.path("status").asText()).isEqualTo("CONTRACT_PENDING");
+        assertThat(none.has("signedAt")).isFalse();
+        assertThat(none.path("contractFiles")).isEmpty();
+        assertThat(get("/supplier/orders/" + a.supplierOrderId(), a.supplier().token()).path("contractFiles")).isEmpty();
+        // 软删：库里还在，记着谁什么时候删的
+        assertThat(jdbc.queryForObject("select count(*) from supplier_order_contract_file where supplier_order_id = ?::uuid"
+                + " and deleted_at is not null and deleted_by_user_id is not null", Integer.class, a.supplierOrderId()))
+                .isEqualTo(2);
+        assertThat(exchange(opsScanPath(a) + "/" + second, HttpMethod.DELETE, null, ops).getStatusCode().value())
+                .isEqualTo(404);
+
+        // 回到待签字 = 签字前，双方又能退
+        ok(rawPost("/supplier/orders/" + a.supplierOrderId() + "/withdraw", null, a.supplier().token()));
+    }
+
+    @Test
+    void deletingAllScansAfterWorkStartedKeepsTheStatus() throws Exception {
+        Accepted a = contracted("started");
+        String fileId = uploadScan(opsScanPath(a), "p1.pdf", PDF, ops).path("id").asText();
+        String lineId = get("/supplier/orders/" + a.supplierOrderId(), a.supplier().token())
+                .path("lines").get(0).path("id").asText();
+        ok(rawPost("/supplier/orders/" + a.supplierOrderId() + "/lines/" + lineId + "/start", null,
+                a.supplier().token()));
+
+        ok(exchange(opsScanPath(a) + "/" + fileId, HttpMethod.DELETE, null, ops));
+        JsonNode so = opsSupplierOrder(a);
+        assertThat(so.path("status").asText()).isEqualTo("IN_PRODUCTION");
+        assertThat(so.path("signedAt").asText()).isNotEmpty();
+        assertThat(so.path("contractFiles")).isEmpty();
+
+        // 开工之后也还能补传
+        uploadScan(opsScanPath(a), "p1-again.pdf", PDF, ops);
+        assertThat(opsSupplierOrder(a).path("contractFiles")).hasSize(1);
     }
 
     @Test
@@ -156,8 +310,6 @@ class ContractFlowIT {
                 HttpMethod.DELETE, null, ops).getBody()).path("data");
         assertThat(back.path("status").asText()).isEqualTo("ACCEPTED");
         assertThat(back.has("contractCreatedAt")).isFalse();
-        assertConflict(rawPost("/supplier/orders/" + a.supplierOrderId() + "/sign", null, a.supplier().token()),
-                "dispatch.supplier_order_not_pending");
 
         // 重新建合同后，供应商仍可退单
         ok(rawPost("/ops/supplier-orders/" + a.supplierOrderId() + "/contract", null, ops));
@@ -167,8 +319,7 @@ class ContractFlowIT {
         assertThat(get("/ops/ops-orders/" + a.opsOrderId(), ops).path("status").asText()).isEqualTo("ASSEMBLING");
 
         // 换一张：待签时运营收回
-        Accepted b = accepted("revoke-pending");
-        ok(rawPost("/ops/supplier-orders/" + b.supplierOrderId() + "/contract", null, ops));
+        Accepted b = contracted("revoke-pending");
         ok(rawPost("/ops/ops-orders/" + b.opsOrderId() + "/revoke-supplier", null, ops));
         assertThat(get("/supplier/orders/" + b.supplierOrderId(), b.supplier().token()).path("cancelReason").asText())
                 .isEqualTo("REVOKED");
@@ -186,8 +337,7 @@ class ContractFlowIT {
      */
     @Test
     void aWithdrawWaitingForTheLockSeesTheSignatureMadeMeanwhile() throws Exception {
-        Accepted a = accepted("lock-race");
-        ok(rawPost("/ops/supplier-orders/" + a.supplierOrderId() + "/contract", null, ops));
+        Accepted a = contracted("lock-race");
 
         TransactionTemplate other = new TransactionTemplate(txManager);
         other.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -208,67 +358,42 @@ class ContractFlowIT {
         }
     }
 
-    @Test
-    void signingNeedsAContractAndOnlyTheOwnSupplierMaySign() throws Exception {
-        Accepted a = accepted("guards");
-        Supplier other = supplier("other", "0.8");
+    // ---------- 扫描件 ----------
 
-        assertConflict(rawPost("/supplier/orders/" + a.supplierOrderId() + "/sign", null, a.supplier().token()),
-                "dispatch.supplier_order_not_pending");
+    private static String opsScanPath(Accepted a) {
+        return "/ops/supplier-orders/" + a.supplierOrderId() + "/contract-files";
+    }
+
+    private static String supplierScanPath(Accepted a) {
+        return "/supplier/orders/" + a.supplierOrderId() + "/contract-files";
+    }
+
+    /** 两段式上传：申请地址 → PUT 字节 → complete。返回 complete 的结果。 */
+    private JsonNode uploadScan(String base, String filename, byte[] bytes, String bearer) throws Exception {
+        JsonNode ticket = post(base, new UploadBody(filename, "application/pdf"), bearer);
+        putToUploadUrl(ticket.path("uploadUrl").asText(), bytes);
+        return post(base + "/" + ticket.path("fileId").asText() + "/complete", null, bearer);
+    }
+
+    private JsonNode opsSupplierOrder(Accepted a) throws Exception {
+        for (JsonNode so : get("/ops/ops-orders/" + a.opsOrderId(), ops).path("supplierOrders")) {
+            if (so.path("id").asText().equals(a.supplierOrderId())) {
+                return so;
+            }
+        }
+        throw new AssertionError("supplier order not on the ops order: " + a.supplierOrderId());
+    }
+
+    private static List<String> fieldNames(JsonNode node) {
+        List<String> names = new java.util.ArrayList<>();
+        node.propertyNames().forEach(names::add);
+        return names;
+    }
+
+    private Accepted contracted(String tag) throws Exception {
+        Accepted a = accepted(tag);
         ok(rawPost("/ops/supplier-orders/" + a.supplierOrderId() + "/contract", null, ops));
-        assertConflict(rawPost("/ops/supplier-orders/" + a.supplierOrderId() + "/contract", null, ops),
-                "dispatch.contract_exists");
-        assertThat(rawPost("/supplier/orders/" + a.supplierOrderId() + "/sign", null, other.token())
-                .getStatusCode().value()).isEqualTo(404);
-        assertThat(rawPost("/ops/supplier-orders/" + a.supplierOrderId() + "/contract", null, a.supplier().token())
-                .getStatusCode().value()).isEqualTo(403);
-        assertThat(rawPost("/ops/supplier-orders/" + UUID.randomUUID() + "/contract", null, ops)
-                .getStatusCode().value()).isEqualTo(404);
-    }
-
-    /** 7 天从接单算：到点还没签就自动取消，生产订单回组装中重派。 */
-    @Test
-    void unsignedOrdersTimeOutSevenDaysAfterAcceptance() throws Exception {
-        Accepted stillAccepted = accepted("timeout-accepted");
-        Accepted pending = accepted("timeout-pending");
-        Accepted signed = accepted("timeout-signed");
-        ok(rawPost("/ops/supplier-orders/" + pending.supplierOrderId() + "/contract", null, ops));
-        ok(rawPost("/ops/supplier-orders/" + signed.supplierOrderId() + "/contract", null, ops));
-        ok(rawPost("/supplier/orders/" + signed.supplierOrderId() + "/sign", null, signed.supplier().token()));
-
-        // 三张都倒退 8 天
-        for (Accepted a : List.of(stillAccepted, pending, signed)) {
-            jdbc.update("update supplier_order set accepted_at = accepted_at - interval '8 days' where id = ?",
-                    UUID.fromString(a.supplierOrderId()));
-        }
-        assertThat(signTimeout.runOnce()).isEqualTo(2);
-
-        for (Accepted a : List.of(stillAccepted, pending)) {
-            JsonNode so = get("/supplier/orders/" + a.supplierOrderId(), a.supplier().token());
-            assertThat(so.path("status").asText()).isEqualTo("CANCELLED");
-            assertThat(so.path("cancelReason").asText()).isEqualTo("SIGN_TIMEOUT");
-            assertThat(get("/ops/ops-orders/" + a.opsOrderId(), ops).path("status").asText()).isEqualTo("ASSEMBLING");
-        }
-        assertThat(get("/supplier/orders/" + signed.supplierOrderId(), signed.supplier().token()).path("status").asText())
-                .isEqualTo("CONTRACTED");
-        assertThat(get("/ops/ops-orders/" + signed.opsOrderId(), ops).path("status").asText()).isEqualTo("ASSIGNED");
-
-        // 再跑一次什么都不做；超时释放后的生产订单可以重派、重接
-        assertThat(signTimeout.runOnce()).isZero();
-        ok(rawPost("/ops/ops-orders/" + pending.opsOrderId() + "/publish",
-                new PublishBody(LocalDate.now().plusDays(5)), ops));
-        ok(rawPost("/supplier/offers/" + pending.opsOrderId() + "/accept", null, pending.supplier().token()));
-    }
-
-    @Test
-    void anotherInstanceHoldingTheLockSkipsTheScan() throws Exception {
-        Accepted a = accepted("locked");
-        jdbc.update("update supplier_order set accepted_at = accepted_at - interval '8 days' where id = ?",
-                UUID.fromString(a.supplierOrderId()));
-        redis.opsForValue().set("mfg:lock:scheduler:sign-timeout:all", "someone-else");
-        assertThat(signTimeout.runOnce()).isEqualTo(-1);
-        assertThat(get("/supplier/orders/" + a.supplierOrderId(), a.supplier().token()).path("status").asText())
-                .isEqualTo("ACCEPTED");
+        return a;
     }
 
     // ---------- 场景搭建 ----------
@@ -391,6 +516,11 @@ class ContractFlowIT {
 
     private void ok(ResponseEntity<String> res) {
         assertThat(res.getStatusCode().value()).as(res.getBody()).isEqualTo(200);
+    }
+
+    private void assertBadRequest(ResponseEntity<String> res, String code) throws Exception {
+        assertThat(res.getStatusCode().value()).as(res.getBody()).isEqualTo(400);
+        assertThat(json.readTree(res.getBody()).path("message").asText()).isEqualTo(code);
     }
 
     private void assertConflict(ResponseEntity<String> res, String code) throws Exception {

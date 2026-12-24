@@ -5,14 +5,14 @@
  * ★ 对供价 = 原价 × 该供应商折率，后端按当前折率现算；供应商接单那一刻锁定。页面不自己乘。
  * ★ 对供交期由运营每次派单时手填；客户那边的交期在报价页看（客户确认后 N 天）。
  * ★ 签字前可收回：还没人接 →「收回」；已被接下 →「收回供应商」（对方的单取消，这张回组装中重派）。
- * ★ 合同（2026-09-20）：供应商接单后运营点「建合同」，供应商在自己那边签字。本轮不生成 PDF、没有条款正文，
- *   页面上就是单据本身的内容。**接单后 7 天没签字系统自动取消**（从接单算），页面上写明这个期限。
- *   签字之后锁定：收不回、作废不了。
+ * ★ 合同（2026-12-23 改）：供应商接单后运营点「建合同」，纸质合同线下签，运营或供应商上传扫描件，
+ *   第一个传上来就算签。运营能下载、删除、补传；删到一个不剩、还没开工时回到「待上传合同扫描件」。
+ *   签字之后锁定：收不回、作废不了。原来的「供应商在系统里签字」和「7 天不签自动取消」都去掉了。
  */
 
 import { DatePicker } from '../../components/DatePicker'
 import { useAutoClear } from '../../components/useAutoClear'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useBusy } from '../../components/useBusy'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Checkbox } from '../../components/form'
@@ -23,9 +23,9 @@ import { errorText } from '../../i18n/errorText'
 import { useI18n } from '../../i18n/I18nProvider'
 import { fmtDateTime, M, X } from '../../lib/format'
 import {
-    ApiError, cancelSupplierContract, createSupplierContract, deleteOpsDispatchOrder, getOpsDispatchOrder,
-    offerOpsOrder, opsSupplierPrices, publishOpsOrder, recallOpsOrder, revokeOpsOrderSupplier, unallocateLine,
-    type OpsOrderDetail, type OpsSupplierPrice,
+    ApiError, cancelSupplierContract, createSupplierContract, deleteOpsContractFile, deleteOpsDispatchOrder,
+    getOpsDispatchOrder, offerOpsOrder, opsContractFileUrl, opsSupplierPrices, publishOpsOrder, recallOpsOrder,
+    revokeOpsOrderSupplier, unallocateLine, uploadOpsContractFile, type OpsOrderDetail, type OpsSupplierPrice,
 } from '../../services'
 import { cancelReason, dispatchMode, offerSt, opsOrderSt, shortId, supplierOrderSt } from './dispatchStatus'
 import { useConfirm } from '../../components/ConfirmDialog'
@@ -47,6 +47,7 @@ export function OpsProdPage() {
     const [ok, setOk] = useState<string | null>(null)
     useAutoClear(ok, () => setOk(null))
     const { busy, run: runBusy } = useBusy((e) => setErr(errorText(t, e)))
+    const scanInput = useRef<HTMLInputElement>(null)
 
     const load = useCallback(async () => {
         try {
@@ -122,6 +123,25 @@ export function OpsProdPage() {
     const revoke = async () => {
         if (!(await askConfirm(t.prodDetail.confirmRevokeSupplier(accepted?.supplierName ?? ''), { danger: true }))) return
         void run(() => revokeOpsOrderSupplier(order.id).then(() => undefined), t.prodDetail.revokedSupplier)
+    }
+
+    const uploadScan = (files: FileList | null) => {
+        const file = files?.[0]
+        if (!file || !accepted) return
+        void run(() => uploadOpsContractFile(accepted.id, file).then(() => undefined))
+        if (scanInput.current) scanInput.current.value = ''
+    }
+
+    const downloadScan = (fileId: string) => {
+        if (!accepted) return
+        void runBusy(async () => {
+            window.location.assign((await opsContractFileUrl(accepted.id, fileId)).url)
+        })
+    }
+
+    const deleteScan = (fileId: string) => {
+        if (!accepted) return
+        void run(() => deleteOpsContractFile(accepted.id, fileId).then(() => undefined))
     }
 
     const unallocate = async (customerOrderPartId: string, code: string) => {
@@ -264,10 +284,42 @@ export function OpsProdPage() {
                                 <div>{t.prodDetail.acceptedNote(accepted.supplierName ?? '', fmtDateTime(new Date(accepted.acceptedAt)), accepted.supplierDueDate ?? '')}</div>
                                 <div style={{ marginTop: 8 }}>{pill(supplierOrderSt(t)[accepted.status])}</div>
                                 <div className="t2" style={{ marginTop: 8, lineHeight: 1.6 }}>
-                                    {accepted.status === 'ACCEPTED' && <>{t.prodDetail.awaitingContract(fmtDateTime(new Date(accepted.signByDeadline)))}</>}
-                                    {accepted.status === 'CONTRACT_PENDING' && <>{t.prodDetail.awaitingSignature(fmtDateTime(new Date(accepted.contractCreatedAt!)), fmtDateTime(new Date(accepted.signByDeadline)))}</>}
+                                    {accepted.status === 'ACCEPTED' && <>{t.prodDetail.awaitingContract}</>}
+                                    {accepted.status === 'CONTRACT_PENDING' && <>{t.prodDetail.awaitingSignature(fmtDateTime(new Date(accepted.contractCreatedAt!)))}</>}
                                     {signed && <>{t.prodDetail.signedNote(fmtDateTime(new Date(accepted.signedAt!)))}</>}
                                 </div>
+                                {accepted.status !== 'ACCEPTED' && (
+                                    <div style={{ marginTop: 12 }}>
+                                        <div className="fld"><span className="k">{t.prodDetail.scanTitle}</span></div>
+                                        {accepted.contractFiles.length ? (
+                                            <TableWrap>
+                                                <thead><tr><th>{t.prodDetail.colScanFile}</th><th>{t.prodDetail.colScanBy}</th><th className="n">{t.prodDetail.colScanAt}</th><th /></tr></thead>
+                                                <tbody>
+                                                    {accepted.contractFiles.map((f) => (
+                                                        <tr key={f.id}>
+                                                            <td className="t1">{f.originalFilename}</td>
+                                                            <td>{t.prodDetail.scanBy[f.uploadedBy]}</td>
+                                                            <td className="n">{fmtDateTime(new Date(f.completedAt))}</td>
+                                                            <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                                                <button className="btn qui sm" type="button" disabled={busy} onClick={() => downloadScan(f.id)}>{t.prodDetail.scanDownload}</button>
+                                                                <button className="btn qui sm" type="button" disabled={busy} onClick={() => deleteScan(f.id)}>{t.prodDetail.scanDelete}</button>
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </TableWrap>
+                                        ) : <div style={{ marginTop: 4 }}>{t.prodDetail.scanEmpty}</div>}
+                                        <input ref={scanInput} type="file" style={{ display: 'none' }}
+                                            onChange={(e) => uploadScan(e.target.files)} />
+                                        <div style={{ marginTop: 8 }}>
+                                            <button className={accepted.contractFiles.length ? 'btn sm' : 'btn pri sm'} type="button" disabled={busy}
+                                                onClick={() => scanInput.current?.click()}>
+                                                {accepted.contractFiles.length ? t.prodDetail.scanMore : t.prodDetail.scanUpload}
+                                            </button>
+                                        </div>
+                                        {accepted.contractFiles.length > 0 && <div className="t2" style={{ marginTop: 8 }}>{t.prodDetail.scanDeleteNote}</div>}
+                                    </div>
+                                )}
                             </>
                         )}
                     </CardBody>

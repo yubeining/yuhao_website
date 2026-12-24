@@ -19,25 +19,36 @@ class SupplierOrderViews {
 
     private final OpsOrderPartRepository opsParts;
     private final DispatchLineDetails details;
-    private final SignDeadline signDeadline;
     private final OrganizationRepository organizations;
     private final SupplierShipmentRepository shipments;
+    private final SupplierOrderContractFileRepository contractFiles;
 
-    SupplierOrderViews(OpsOrderPartRepository opsParts, DispatchLineDetails details, SignDeadline signDeadline,
-                       OrganizationRepository organizations, SupplierShipmentRepository shipments) {
+    SupplierOrderViews(OpsOrderPartRepository opsParts, DispatchLineDetails details,
+                       OrganizationRepository organizations, SupplierShipmentRepository shipments,
+                       SupplierOrderContractFileRepository contractFiles) {
         this.opsParts = opsParts;
         this.details = details;
-        this.signDeadline = signDeadline;
         this.organizations = organizations;
         this.shipments = shipments;
+        this.contractFiles = contractFiles;
     }
 
     DispatchViews.SupplierOrderView forSupplier(SupplierOrder so, List<SupplierOrderPart> ps) {
         return new DispatchViews.SupplierOrderView(so.getId(), so.getOpsOrderId(), so.getStatus().name(),
                 so.getSupplierDueDate(), so.getAcceptedAt(), so.getContractCreatedAt(), so.getSignedAt(),
-                signDeadline.deadlineOf(so.getAcceptedAt()), so.getCancelledAt(),
-                so.getCancelReason() == null ? null : so.getCancelReason().name(), details.forSupplier(rows(ps)),
-                shipmentsOf(so, ps));
+                so.getCancelledAt(), so.getCancelReason() == null ? null : so.getCancelReason().name(),
+                details.forSupplier(rows(ps)), shipmentsOf(so, ps),
+                contractFiles.activeOf(so.getId()).stream()
+                        .map(f -> new DispatchViews.ContractFile(f.getId(), f.getOriginalFilename(), f.getCompletedAt()))
+                        .toList());
+    }
+
+    /** 运营看的扫描件列表（生产订单详情页）。 */
+    List<DispatchViews.OpsContractFile> contractFilesForOps(UUID supplierOrderId) {
+        return contractFiles.activeOf(supplierOrderId).stream()
+                .map(f -> new DispatchViews.OpsContractFile(f.getId(), f.getOriginalFilename(),
+                        f.getUploadedBy().name(), f.getCompletedAt()))
+                .toList();
     }
 
     DispatchViews.OpsProductionOrder forOps(SupplierOrder so, List<SupplierOrderPart> ps) {

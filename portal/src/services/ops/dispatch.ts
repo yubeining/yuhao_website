@@ -5,8 +5,9 @@
  * 定向派几家 / 挂全市场，先到先得；签字前可收回。对供价 = 原价 × 折率，由后端算。
  */
 
-import { http } from '../core/http'
+import { http, putToSignedUrl } from '../core/http'
 import type { PagedResponse } from '../customer/orders'
+import type { UploadTicket, ViewUrl } from '../customer/parts'
 // 叶子零件行的状态是供应侧的词汇，定义在供应商 service 里，这里只引用，不再定义一份
 import type { LineStatus } from '../supplier/offers'
 
@@ -80,10 +81,18 @@ export interface OpsSupplierOrder {
     acceptedAt: string
     contractCreatedAt?: string | null
     signedAt?: string | null
-    /** 接单 + 7 天；到点没签字系统自动取消 */
-    signByDeadline: string
     cancelledAt?: string | null
     cancelReason?: CancelReason | null
+    /** 有效的合同扫描件（传完、没删），按上传先后（2026-12-23） */
+    contractFiles: OpsContractFile[]
+}
+
+/** 合同扫描件：上传方是运营还是供应商。只有运营能下载、删除。 */
+export interface OpsContractFile {
+    id: string
+    originalFilename: string
+    uploadedBy: 'OPS' | 'SUPPLIER'
+    completedAt: string
 }
 
 export interface OpsOrderDetail {
@@ -181,7 +190,7 @@ export function revokeOpsOrderSupplier(id: string): Promise<OpsOrderDetail> {
     return http.post<OpsOrderDetail>(`/ops/ops-orders/${id}/revoke-supplier`)
 }
 
-/** 建合同：把供应商订单推到「待签字」。本轮不生成 PDF、不写条款（2026-09-20 拍板）。 */
+/** 建合同：把供应商订单推到「待上传合同扫描件」。合同线下签，不生成 PDF（2026-12-23）。 */
 export function createSupplierContract(supplierOrderId: string): Promise<OpsSupplierOrder> {
     return http.post<OpsSupplierOrder>(`/ops/supplier-orders/${supplierOrderId}/contract`)
 }
@@ -189,6 +198,27 @@ export function createSupplierContract(supplierOrderId: string): Promise<OpsSupp
 /** 作废合同：回到「已接单、等合同」，可以重建。签过字的作废不了。 */
 export function cancelSupplierContract(supplierOrderId: string): Promise<OpsSupplierOrder> {
     return http.delete<OpsSupplierOrder>(`/ops/supplier-orders/${supplierOrderId}/contract`)
+}
+
+/**
+ * 运营传一份合同扫描件：申请上传 → 浏览器直传对象存储 → 通知后端按内容判类型。
+ * 第一个传完的文件就算签（2026-12-23）。
+ */
+export async function uploadOpsContractFile(supplierOrderId: string, file: File): Promise<OpsContractFile> {
+    const base = `/ops/supplier-orders/${supplierOrderId}/contract-files`
+    const ticket = await http.post<UploadTicket>(base, { filename: file.name, contentType: file.type })
+    await putToSignedUrl(ticket.uploadUrl, file, ticket.contentType)
+    return http.post<OpsContractFile>(`${base}/${ticket.fileId}/complete`)
+}
+
+/** 下载地址：每签发一次后端落一行审计。 */
+export function opsContractFileUrl(supplierOrderId: string, fileId: string): Promise<ViewUrl> {
+    return http.get<ViewUrl>(`/ops/supplier-orders/${supplierOrderId}/contract-files/${fileId}/url`)
+}
+
+/** 删除（软删）：删光、还没开工时单子回到「待上传合同扫描件」。返回还剩下的扫描件。 */
+export function deleteOpsContractFile(supplierOrderId: string, fileId: string): Promise<OpsContractFile[]> {
+    return http.delete<OpsContractFile[]>(`/ops/supplier-orders/${supplierOrderId}/contract-files/${fileId}`)
 }
 
 /** 每家可派单供应商按当前折率的对供价。 */

@@ -71,6 +71,7 @@ CLAUDE.md §2 的模块化单体有一条 **每张表归属唯一的域**，域�
 | `ops_order_offer` | `domain/order` | 订单域。定向派单每轮派给了谁、谁拒接了 |
 | `supplier_shipment` | `domain/order` | 订单域。供应商每次发给平台的承运商 / 运单号（返工再发会多一条），零件行用 `supplier_shipment_id` 指回来 |
 | `customer_order_document` / `customer_order_document_access_log` | `domain/order` | 订单域。随货文件（质检报告 / 材质证明，运营上传）挂在客户订单下，及其下载审计；不是通用附件，不复用图纸那套 |
+| `supplier_order_contract_file` / `supplier_order_contract_file_access_log` | `domain/order` | 订单域。合同扫描件（运营或供应商上传，第一个传完就算签，2026-12-23）挂在供应商订单下，及其下载审计（只有运营能下载） |
 | `supplier_price_line` | `domain/quote` | 报价域。供应商接单那一刻的对供价快照（原价 × 折率）；价格不往订单表加列 |
 | `customer_markup` / `quote` / `quote_line` | `domain/quote` | 报价域。加成率不往 `organization` 加列；报价行用裸 uuid 指回订单行，订单域不知道报价的存在（设计文档 13 §3.5） |
 | `cost_rate` / `price_estimate` | `domain/quote` | 报价域。AI 成本估算的费率表（运营维护）和每次估算的快照（含当时的费率、AI 原始输出）；估算按订单行落，裸 uuid 指回订单行（设计文档 8 / 13 §2「基准价」） |

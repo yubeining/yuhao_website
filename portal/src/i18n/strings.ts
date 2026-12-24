@@ -200,14 +200,13 @@ export interface Strings {
             title: string; empty: string; emptySub: string
             cardTitle: (id: string) => string
             fldDue: string; fldTotal: string; fldAccepted: string
-            fldSigned: string; fldSignDeadline: string; signDeadlineNote: (when: string) => string
+            fldSigned: string
+            fldScan: string; scanEmpty: string; scanUpload: string; scanMore: string
             fldCancel: string
             reworkLine: string
             start: string; produced: string
             startConfirm: string; producedConfirm: string
             awaitingContract: string; withdraw: string
-            signNote: string; signConfirm: string
-            waitingSignConfirm: (total: string, due: string) => string
             withdrawConfirm: string; shipConfirm: string
             unfinished: (n: number) => string; readyToShip: (n: number) => string; shipped: string
             ship: string
@@ -471,9 +470,13 @@ export interface Strings {
         offersOpen: string; offersAccepted: string
         colOfferedTo: string; marketNote: string
         acceptedNote: (name: string, when: string, due: string) => string
-        awaitingContract: (deadline: string) => string
-        awaitingSignature: (created: string, deadline: string) => string
+        awaitingContract: string
+        awaitingSignature: (created: string) => string
         signedNote: (when: string) => string
+        scanTitle: string; scanEmpty: string; scanUpload: string; scanMore: string
+        colScanFile: string; colScanBy: string; colScanAt: string
+        scanBy: Record<'OPS' | 'SUPPLIER', string>
+        scanDownload: string; scanDelete: string; scanDeleteNote: string
         createContract: string; dropContract: string; recall: string
         revokeSupplier: string; ship: string; cancelHistory: string
         colReason: string; colAcceptedAt: string; colCancelledAt: string
@@ -687,18 +690,15 @@ export const STRINGS: Record<Lang, Strings> = {
             title: '我的订单', empty: '还没有接过单', emptySub: '在「订单市场」接单后会出现在这里',
             cardTitle: (id) => `订单 ${id}`,
             fldDue: '交期', fldTotal: '合计', fldAccepted: '接单时间',
-            fldSigned: '签字时间', fldSignDeadline: '签字期限',
-            signDeadlineNote: (when) => `${when}`,
+            fldSigned: '签字时间',
+            fldScan: '合同扫描件', scanEmpty: '还没有上传', scanUpload: '上传扫描件', scanMore: '补传',
             fldCancel: '取消',
             reworkLine: '返工 / 重做件',
             start: '开工', produced: '完工',
             startConfirm: '这一行开工？开工后不能撤回。',
             producedConfirm: '这一行已经完工？报完工后不能撤回。',
-            awaitingContract: '等平台把合同建出来。到期还没签字，这张单会自动取消、退回平台重派。',
+            awaitingContract: '等平台把合同建出来。',
             withdraw: '退单',
-            signNote: '签字即确认这张单的零件、价格和交期，签完不能退、不能改。',
-            signConfirm: '签字确认',
-            waitingSignConfirm: (total, due) => `签字确认这张单？合计 ¥ ${total}、交期 ${due}。签完不能退单、不能改。`,
             withdrawConfirm: '退掉这张单？退单后平台会重新派给别人。',
             shipConfirm: '把这一批发给平台？平台收到后开始质检。',
             unfinished: (n) => `还有 ${n} 行没完工 —— 整单全部完工才能发给平台。`,
@@ -738,7 +738,7 @@ export const STRINGS: Record<Lang, Strings> = {
         mode: { TARGETED: '定向派单', MARKET: '挂全市场' },
         offer: { OFFERED: '待回应', DECLINED: '已拒接', REVOKED: '已收回' },
         supplierOrder: {
-            ACCEPTED: '已接单 · 等合同', CONTRACT_PENDING: '待供应商签字',
+            ACCEPTED: '已接单 · 等合同', CONTRACT_PENDING: '待上传合同扫描件',
             CONTRACTED: '已签字 · 待开工', IN_PRODUCTION: '生产中',
             SHIPPED: '已发出 · 待平台质检', FULFILLED: '已全部合格', CANCELLED: '已取消',
         },
@@ -1007,9 +1007,14 @@ export const STRINGS: Record<Lang, Strings> = {
         colOfferedTo: '这一轮派给',
         marketNote: '挂在全市场，所有可派单的供应商都看得到，谁先接给谁。',
         acceptedNote: (name, when, due) => `「${name}」于 ${when} 接单，对供交期 ${due}。`,
-        awaitingContract: (deadline) => `还没建合同。签字期限 ${deadline}，到点还没签字，系统会自动取消这张单、退回待派。`,
-        awaitingSignature: (created, deadline) => `合同已建（${created}），等供应商签字。签字期限 ${deadline}，到点没签自动取消退回待派。`,
-        signedNote: (when) => `供应商已于 ${when} 签字，单据锁定：收不回、改不了。生产、质检、发货还没做。`,
+        awaitingContract: '还没建合同。',
+        awaitingSignature: (created) => `合同已建（${created}），线下签好后，运营或供应商上传扫描件，传上来就算签了。`,
+        signedNote: (when) => `${when} 上传了合同扫描件，单据锁定：收不回、改不了。生产、质检、发货还没做。`,
+        scanTitle: '合同扫描件', scanEmpty: '还没有上传', scanUpload: '上传扫描件', scanMore: '补传',
+        colScanFile: '文件', colScanBy: '上传方', colScanAt: '上传时间',
+        scanBy: { OPS: '运营', SUPPLIER: '供应商' },
+        scanDownload: '下载', scanDelete: '删除',
+        scanDeleteNote: '删到一个不剩、而且还没有零件开工时，单子回到「待上传合同扫描件」。',
         createContract: '建合同', dropContract: '作废合同', recall: '收回',
         revokeSupplier: '收回供应商', ship: '发货', cancelHistory: '取消记录',
         colReason: '原因', colAcceptedAt: '接单', colCancelledAt: '取消',
@@ -1137,7 +1142,10 @@ export const STRINGS: Record<Lang, Strings> = {
             'dispatch.nothing_to_allocate': '这张订单的零件都已经分配过了',
             'dispatch.batch_too_large': '一次最多分配 100 行，请分几次勾选',
             'dispatch.contract_signed': '合同已签字，锁定了，不能退也不能改',
-            'dispatch.supplier_order_not_pending': '这张单现在不是待签字状态',
+            'dispatch.contract_file_type_not_allowed': '文件类型不支持，或文件内容和扩展名对不上',
+            'dispatch.contract_file_not_found': '文件不存在',
+            'dispatch.contract_file_not_pending': '这个文件已经处理过了',
+            'dispatch.contract_file_object_missing': '文件没有传上去，请重新上传',
             'common.conflict': '数据刚被别人改过，请刷新后重试',
             'common.upload_failed': '文件上传失败，请重试',
             'common.validation_failed': '填写的内容不完整或格式不对',
@@ -1344,18 +1352,15 @@ export const STRINGS: Record<Lang, Strings> = {
             title: 'My orders', empty: 'No orders accepted yet', emptySub: 'Orders you accept in the order market appear here',
             cardTitle: (id) => `Order ${id}`,
             fldDue: 'Due date', fldTotal: 'Total', fldAccepted: 'Accepted at',
-            fldSigned: 'Signed at', fldSignDeadline: 'Sign by',
-            signDeadlineNote: (when) => `${when}`,
+            fldSigned: 'Signed at',
+            fldScan: 'Contract scan', scanEmpty: 'Not uploaded yet', scanUpload: 'Upload scan', scanMore: 'Add more',
             fldCancel: 'Cancelled',
             reworkLine: 'Rework / remake',
             start: 'Start', produced: 'Mark produced',
             startConfirm: 'Start production on this line? This cannot be undone.',
             producedConfirm: 'Mark this line as produced? This cannot be undone.',
-            awaitingContract: 'Waiting for us to issue the contract. If it is not signed in time, the order is cancelled automatically and re-dispatched.',
+            awaitingContract: 'Waiting for us to issue the contract.',
             withdraw: 'Withdraw',
-            signNote: 'Signing confirms the parts, price and due date of this order. It cannot be withdrawn or changed afterwards.',
-            signConfirm: 'Sign and confirm',
-            waitingSignConfirm: (total, due) => `Sign this order? Total ¥ ${total}, due ${due}. It cannot be withdrawn or changed after signing.`,
             withdrawConfirm: 'Withdraw this order? We will re-dispatch it to another supplier.',
             shipConfirm: 'Ship this batch to us? QC starts when it arrives.',
             unfinished: (n) => `${n} line${n === 1 ? '' : 's'} not finished — the whole order must be finished before shipping.`,
@@ -1395,7 +1400,7 @@ export const STRINGS: Record<Lang, Strings> = {
         mode: { TARGETED: 'Targeted dispatch', MARKET: 'Open market' },
         offer: { OFFERED: 'Awaiting response', DECLINED: 'Declined', REVOKED: 'Withdrawn' },
         supplierOrder: {
-            ACCEPTED: 'Accepted · awaiting contract', CONTRACT_PENDING: 'Awaiting your signature',
+            ACCEPTED: 'Accepted · awaiting contract', CONTRACT_PENDING: 'Awaiting contract scan',
             CONTRACTED: 'Signed · production not started', IN_PRODUCTION: 'In production',
             SHIPPED: 'Shipped · awaiting QC', FULFILLED: 'All parts passed QC', CANCELLED: 'Cancelled',
         },
@@ -1667,9 +1672,14 @@ export const STRINGS: Record<Lang, Strings> = {
         colOfferedTo: 'Offered to',
         marketNote: 'Published to the open market — every dispatchable supplier can see it, first come first served.',
         acceptedNote: (name, when, due) => `${name} accepted on ${when}, supplier due date ${due}.`,
-        awaitingContract: (deadline) => `No contract yet. Signature deadline ${deadline}; if unsigned by then the order is cancelled and re-dispatched automatically.`,
-        awaitingSignature: (created, deadline) => `Contract created (${created}), awaiting the supplier's signature. Deadline ${deadline}; if unsigned by then the order is cancelled and re-dispatched.`,
-        signedNote: (when) => `Signed by the supplier on ${when}. The order is locked: it cannot be revoked or changed. Production, QC and shipping are not built yet.`,
+        awaitingContract: 'No contract yet.',
+        awaitingSignature: (created) => `Contract created (${created}). Once it is signed on paper, we or the supplier upload the scan; the upload counts as the signature.`,
+        signedNote: (when) => `Contract scan uploaded on ${when}. The order is locked: it cannot be revoked or changed. Production, QC and shipping are not done yet.`,
+        scanTitle: 'Contract scans', scanEmpty: 'Not uploaded yet', scanUpload: 'Upload scan', scanMore: 'Add more',
+        colScanFile: 'File', colScanBy: 'Uploaded by', colScanAt: 'Uploaded at',
+        scanBy: { OPS: 'Operations', SUPPLIER: 'Supplier' },
+        scanDownload: 'Download', scanDelete: 'Delete',
+        scanDeleteNote: 'Once every scan is deleted and no part has started, the order goes back to “Awaiting contract scan”.',
         createContract: 'Create contract', dropContract: 'Cancel contract', recall: 'Withdraw',
         revokeSupplier: 'Revoke supplier', ship: 'Ship', cancelHistory: 'Cancellation history',
         colReason: 'Reason', colAcceptedAt: 'Accepted', colCancelledAt: 'Cancelled',
@@ -1788,7 +1798,10 @@ export const STRINGS: Record<Lang, Strings> = {
             'dispatch.contract_exists': 'A contract already exists',
             'dispatch.contract_missing': 'There is no contract waiting to be signed',
             'dispatch.contract_signed': 'The contract is signed and locked',
-            'dispatch.supplier_order_not_pending': 'This order is not waiting for a signature',
+            'dispatch.contract_file_type_not_allowed': 'File type not supported, or the content does not match the extension',
+            'dispatch.contract_file_not_found': 'File not found',
+            'dispatch.contract_file_not_pending': 'This file has already been processed',
+            'dispatch.contract_file_object_missing': 'The file did not upload. Please try again.',
             'common.conflict': 'This was just changed by someone else. Refresh and try again',
             'common.upload_failed': 'Upload failed. Please try again',
             'common.validation_failed': 'Some fields are missing or invalid',

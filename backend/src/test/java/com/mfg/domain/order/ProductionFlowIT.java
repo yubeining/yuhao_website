@@ -694,7 +694,11 @@ class ProductionFlowIT {
     private Signed signed(String tag, int quantity) throws Exception {
         Accepted a = accepted(tag, quantity);
         ok(rawPost("/ops/supplier-orders/" + a.supplierOrderId() + "/contract", null, ops));
-        ok(rawPost("/supplier/orders/" + a.supplierOrderId() + "/sign", null, a.supplier().token()));
+        // 线下签完，运营传扫描件就算签（2026-12-23）
+        String scans = "/ops/supplier-orders/" + a.supplierOrderId() + "/contract-files";
+        JsonNode ticket = post(scans, new DocumentUploadBody("contract.pdf", "application/pdf"), ops);
+        putToUploadUrl(ticket.path("uploadUrl").asText(), PDF);
+        ok(rawPost(scans + "/" + ticket.path("fileId").asText() + "/complete", null, ops));
         return new Signed(a.customer(), a.supplier(), a.customerOrderId(), a.customerOrderPartId(), a.opsOrderId(),
                 a.supplierOrderId());
     }

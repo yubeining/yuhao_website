@@ -7,8 +7,8 @@
 
 -- PostgreSQL database dump
 
--- Dumped from database version 16.14 (Homebrew)
--- Dumped by pg_dump version 16.14 (Homebrew)
+-- Dumped from database version 16.14 (Debian 16.14-1.pgdg13+1)
+-- Dumped by pg_dump version 16.14 (Debian 16.14-1.pgdg13+1)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -99,6 +99,10 @@ CREATE TABLE public.customer_order (
     CONSTRAINT customer_order_status_chk CHECK ((status = ANY (ARRAY['DRAFT'::text, 'SUBMITTED'::text, 'QUOTED'::text, 'CONFIRMED'::text, 'READY'::text, 'SHIPPED'::text, 'COMPLETED'::text, 'CANCELLED'::text]))),
     CONSTRAINT customer_order_wanted_lead_days_positive CHECK (((wanted_lead_days IS NULL) OR (wanted_lead_days > 0)))
 );
+
+-- Name: COLUMN customer_order.wanted_date; Type: COMMENT; Schema: public; Owner: -
+
+COMMENT ON COLUMN public.customer_order.wanted_date IS '客户期望的交货日期，仅参考；不是运营承诺的交期';
 
 -- Name: customer_order_document; Type: TABLE; Schema: public; Owner: -
 
@@ -200,6 +204,10 @@ CREATE TABLE public.external_user (
     email_verified_at timestamp with time zone,
     CONSTRAINT external_user_status_chk CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'DISABLED'::text])))
 );
+
+-- Name: COLUMN external_user.email_verified_at; Type: COMMENT; Schema: public; Owner: -
+
+COMMENT ON COLUMN public.external_user.email_verified_at IS '第一次通过邮箱验证码证明归属的时间（UTC）；为空 = 从未验证过。';
 
 -- Name: fx_rate; Type: TABLE; Schema: public; Owner: -
 
@@ -309,6 +317,10 @@ CREATE TABLE public.organization (
     CONSTRAINT organization_status_chk CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'DISABLED'::text]))),
     CONSTRAINT organization_type_chk CHECK ((type = ANY (ARRAY['INTERNAL'::text, 'CUSTOMER'::text, 'SUPPLIER'::text])))
 );
+
+-- Name: COLUMN organization.name; Type: COMMENT; Schema: public; Owner: -
+
+COMMENT ON COLUMN public.organization.name IS '公司名。为空 = 注册时还没填，提交订单前必须补（见 docs/design/14 §4）。';
 
 -- Name: part_design; Type: TABLE; Schema: public; Owner: -
 
@@ -556,6 +568,58 @@ CREATE TABLE public.supplier_order (
     CONSTRAINT supplier_order_status_chk CHECK ((status = ANY (ARRAY['ACCEPTED'::text, 'CONTRACT_PENDING'::text, 'CONTRACTED'::text, 'IN_PRODUCTION'::text, 'SHIPPED'::text, 'FULFILLED'::text, 'CANCELLED'::text])))
 );
 
+-- Name: supplier_order_contract_file; Type: TABLE; Schema: public; Owner: -
+
+CREATE TABLE public.supplier_order_contract_file (
+    id uuid NOT NULL,
+    supplier_order_id uuid NOT NULL,
+    supplier_org_id uuid NOT NULL,
+    storage_key text NOT NULL,
+    original_filename text NOT NULL,
+    declared_content_type text,
+    detected_type text,
+    size_bytes bigint,
+    upload_status text NOT NULL,
+    uploaded_by_user_id uuid NOT NULL,
+    uploaded_by_party text NOT NULL,
+    completed_at timestamp with time zone,
+    deleted_at timestamp with time zone,
+    deleted_by_user_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT supplier_order_contract_file_party_chk CHECK ((uploaded_by_party = ANY (ARRAY['OPS'::text, 'SUPPLIER'::text]))),
+    CONSTRAINT supplier_order_contract_file_status_chk CHECK ((upload_status = ANY (ARRAY['PENDING'::text, 'COMPLETED'::text, 'REJECTED'::text])))
+);
+
+-- Name: supplier_order_contract_file_access_log; Type: TABLE; Schema: public; Owner: -
+
+CREATE TABLE public.supplier_order_contract_file_access_log (
+    id bigint NOT NULL,
+    file_id uuid NOT NULL,
+    supplier_order_id uuid NOT NULL,
+    supplier_org_id uuid NOT NULL,
+    accessor_user_id uuid NOT NULL,
+    accessor_party_type text NOT NULL,
+    accessor_org_id uuid,
+    trace_id text,
+    accessed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT supplier_order_contract_file_access_log_party_chk CHECK ((accessor_party_type = 'OPERATOR'::text))
+);
+
+-- Name: supplier_order_contract_file_access_log_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+
+CREATE SEQUENCE public.supplier_order_contract_file_access_log_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+-- Name: supplier_order_contract_file_access_log_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+
+ALTER SEQUENCE public.supplier_order_contract_file_access_log_id_seq OWNED BY public.supplier_order_contract_file_access_log.id;
+
 -- Name: supplier_order_part; Type: TABLE; Schema: public; Owner: -
 
 CREATE TABLE public.supplier_order_part (
@@ -665,6 +729,10 @@ ALTER TABLE ONLY public.fx_rate ALTER COLUMN id SET DEFAULT nextval('public.fx_r
 -- Name: part_file_access_log id; Type: DEFAULT; Schema: public; Owner: -
 
 ALTER TABLE ONLY public.part_file_access_log ALTER COLUMN id SET DEFAULT nextval('public.part_file_access_log_id_seq'::regclass);
+
+-- Name: supplier_order_contract_file_access_log id; Type: DEFAULT; Schema: public; Owner: -
+
+ALTER TABLE ONLY public.supplier_order_contract_file_access_log ALTER COLUMN id SET DEFAULT nextval('public.supplier_order_contract_file_access_log_id_seq'::regclass);
 
 -- Name: app_setting app_setting_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 
@@ -795,6 +863,16 @@ ALTER TABLE ONLY public.shipping_address
 
 ALTER TABLE ONLY public.supplier_invite
     ADD CONSTRAINT supplier_invite_pkey PRIMARY KEY (id);
+
+-- Name: supplier_order_contract_file_access_log supplier_order_contract_file_access_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+
+ALTER TABLE ONLY public.supplier_order_contract_file_access_log
+    ADD CONSTRAINT supplier_order_contract_file_access_log_pkey PRIMARY KEY (id);
+
+-- Name: supplier_order_contract_file supplier_order_contract_file_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+
+ALTER TABLE ONLY public.supplier_order_contract_file
+    ADD CONSTRAINT supplier_order_contract_file_pkey PRIMARY KEY (id);
 
 -- Name: supplier_order_part supplier_order_part_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 
@@ -1049,6 +1127,22 @@ CREATE UNIQUE INDEX supplier_invite_token_hash_uk ON public.supplier_invite USIN
 -- Name: supplier_invite_used_by_org_idx; Type: INDEX; Schema: public; Owner: -
 
 CREATE INDEX supplier_invite_used_by_org_idx ON public.supplier_invite USING btree (used_by_org_id);
+
+-- Name: supplier_order_contract_file_access_log_file_idx; Type: INDEX; Schema: public; Owner: -
+
+CREATE INDEX supplier_order_contract_file_access_log_file_idx ON public.supplier_order_contract_file_access_log USING btree (file_id, accessed_at DESC);
+
+-- Name: supplier_order_contract_file_access_log_order_idx; Type: INDEX; Schema: public; Owner: -
+
+CREATE INDEX supplier_order_contract_file_access_log_order_idx ON public.supplier_order_contract_file_access_log USING btree (supplier_order_id);
+
+-- Name: supplier_order_contract_file_order_idx; Type: INDEX; Schema: public; Owner: -
+
+CREATE INDEX supplier_order_contract_file_order_idx ON public.supplier_order_contract_file USING btree (supplier_order_id);
+
+-- Name: supplier_order_contract_file_storage_key_uk; Type: INDEX; Schema: public; Owner: -
+
+CREATE UNIQUE INDEX supplier_order_contract_file_storage_key_uk ON public.supplier_order_contract_file USING btree (storage_key);
 
 -- Name: supplier_order_one_active_uk; Type: INDEX; Schema: public; Owner: -
 

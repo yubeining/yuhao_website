@@ -50,13 +50,13 @@ class DispatchService implements OrderDispatching {
     private final OfferVisibility visibility;
     private final SupplierDirectory suppliers;
     private final OrganizationRepository organizations;
-    private final SignDeadline signDeadline;
+    private final SupplierOrderViews supplierOrderViews;
 
     DispatchService(OpsOrderRepository opsOrders, OpsOrderPartRepository opsParts, OpsOrderOfferRepository offers,
                     SupplierOrderRepository supplierOrders, CustomerOrderRepository customerOrders,
                     CustomerOrderPartRepository customerLines, DispatchLineDetails details,
                     OfferVisibility visibility, SupplierDirectory suppliers, OrganizationRepository organizations,
-                    SignDeadline signDeadline) {
+                    SupplierOrderViews supplierOrderViews) {
         this.opsOrders = opsOrders;
         this.opsParts = opsParts;
         this.offers = offers;
@@ -67,7 +67,7 @@ class DispatchService implements OrderDispatching {
         this.visibility = visibility;
         this.suppliers = suppliers;
         this.organizations = organizations;
-        this.signDeadline = signDeadline;
+        this.supplierOrderViews = supplierOrderViews;
     }
 
     record PartInput(UUID opsOrderId, int quantity) {
@@ -346,7 +346,7 @@ class DispatchService implements OrderDispatching {
         return detail(opsOrderId);
     }
 
-    // ---------- 合同（2026-09-20：只有交互和签字，没有 PDF、没有条款正文） ----------
+    // ---------- 合同（线下签，传了扫描件才算签：见 ContractFileService，2026-12-23） ----------
 
     /** 运营建合同：已接单 → 待签。已经建过 409；签过字的不能重建。 */
     @Transactional
@@ -472,8 +472,8 @@ class DispatchService implements OrderDispatching {
     private DispatchViews.OpsSupplierOrder supplierOrderView(SupplierOrder so, Map<UUID, String> names) {
         return new DispatchViews.OpsSupplierOrder(so.getId(), so.getSupplierOrgId(),
                 names.get(so.getSupplierOrgId()), so.getStatus().name(), so.getSupplierDueDate(), so.getAcceptedAt(),
-                so.getContractCreatedAt(), so.getSignedAt(), signDeadline.deadlineOf(so.getAcceptedAt()),
-                so.getCancelledAt(), name(so.getCancelReason()));
+                so.getContractCreatedAt(), so.getSignedAt(), so.getCancelledAt(), name(so.getCancelReason()),
+                supplierOrderViews.contractFilesForOps(so.getId()));
     }
 
     private static String name(Enum<?> e) {
